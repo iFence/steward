@@ -1,10 +1,11 @@
 # Plugin Public Admission
 
-> Status: PC-5/PDX-4 implementation complete. Automated capability-policy
-> review, strict marketplace synchronization, publisher operations, operator
-> audit, quarantine, and root-signed revocation responses are implemented. The
-> public launch remains blocked on clean-Windows-VM and production independent
-> publisher evidence.
+> Status: PC-5/PDX-4 and the local P0-3 submission control plane are
+> implemented. Automated capability-policy review, submission quarantine,
+> manual approval/publication/withdrawal, strict marketplace synchronization,
+> publisher operations, operator audit, quarantine, and root-signed revocation
+> responses are available. The public launch remains blocked on clean-Windows-VM
+> and production independent publisher evidence.
 
 Steward's public marketplace operations are implemented but remain disabled
 until the clean-VM and production-admission gates pass. This document defines

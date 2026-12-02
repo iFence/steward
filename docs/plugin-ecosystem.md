@@ -3,7 +3,8 @@
 > Status: M5 complete. Local package lifecycle, inspection, marketplace
 > indexing, publisher identity, revocation, and automated policy checks are
 > implemented. PC-5/PDX-4 public-admission and ecosystem operations are
-> implemented but launch-gated on clean-VM acceptance; see
+> implemented, and P0-1 adds a cached static remote marketplace client.
+> Public launch remains gated on clean-VM acceptance; see
 > [plugin-public-admission.md](plugin-public-admission.md).
 
 ## Package Manager
@@ -131,6 +132,44 @@ The Settings > Plugins page uses the same store in a background worker. It
 shows installed packages, signature/trust state, publisher key ID, package
 hash, policy-review count, local marketplace entries, and update/rollback
 actions.
+
+## Remote Static Marketplace
+
+The client can consume a CI-generated, versioned `catalog.json` without a
+dynamic marketplace API. The schema is
+[`contracts/plugin-marketplace-catalog-v1.schema.json`](../contracts/plugin-marketplace-catalog-v1.schema.json).
+
+The default source is:
+
+```text
+https://ifence.github.io/awesome-steward-plugins/catalog.json
+```
+
+The source repository and submission workflow are at
+<https://github.com/iFence/awesome-steward-plugins>. Its `main` branch requires
+the `Validate marketplace` status check before merge.
+
+Override it with `STEWARD_REMOTE_MARKETPLACE_URL`, or for CLI commands:
+
+```powershell
+steward-plugin --marketplace-url https://plugins.example/catalog.json `
+  marketplace sync --remote
+```
+
+Remote refresh:
+
+- limits the catalog to 4 MiB and rejects unknown schema versions;
+- sends `If-None-Match` and `If-Modified-Since` when a previous cache exists;
+- keeps the last valid catalog when the network fails;
+- downloads packages only when the user installs or updates;
+- verifies the ZIP SHA-256 and size from the catalog before NSH re-verifies
+  signature, trust, manifest/package identity, policy, and capabilities;
+- preserves separately indexed local marketplace packages when either source
+  is refreshed.
+
+`marketplace list`, `install`, and `update` operate over the merged local and
+remote entries. A remote entry is identified by `source: "remote"` in
+`marketplace/index.json`.
 
 ## Publisher Identity And Revocation
 

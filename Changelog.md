@@ -18,6 +18,17 @@ Conventions:
   settings window while the launcher is visible; the default is `Ctrl+,`.
 - **About page polish**: Check for Updates now has a visible outline, and the
   duplicate version label beside the update actions has been removed.
+- **Plugin permission consent**: Settings now shows scoped, grouped plugin
+  capabilities with Allow and Revoke actions and recent denied calls. Sensitive
+  capabilities are confirmed before the first plugin launch, update additions
+  remain denied until approved, and revocation applies to open plugin windows.
+- **External publisher onboarding**: `steward-plugin` can now collect a
+  publisher application, verify DNS TXT domain control, issue and renew
+  certificates with an offline root, recover a compromised release key, revoke
+  certificates, and transfer plugin ID ownership through the audited operator
+  control plane. Signed packages can be submitted for automated quarantine
+  review, manually approved or rejected, published, and withdrawn. Operators
+  can also manage ownership disputes and inspect certificates nearing expiry.
 
 ---
 

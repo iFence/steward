@@ -1,6 +1,7 @@
 //! GPUI Kit settings window.
 
 use std::{
+    collections::BTreeMap,
     rc::Rc,
     sync::{Arc, LazyLock},
 };
@@ -8,7 +9,8 @@ use std::{
 use gpui::{
     div, img, px, rgb, Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle,
     FontWeight, Image, ImageFormat, ImageSource, InteractiveElement, IntoElement, Keystroke,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
+    ParentElement, PathPromptOptions, Render, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Window,
 };
 use gpui_kit::{
     assets::IconName,
@@ -30,14 +32,21 @@ use gpui_kit::{
 };
 
 use crate::{
+    capability_ui::{
+        capability_label, grouped_capabilities, replace_placeholder, scope_label, sensitivity_label,
+    },
     developer_diagnostics::DeveloperDiagnosticsPort,
     i18n::Localization,
-    plugin_management::{PluginManagementPort, PluginManagementSnapshot},
+    plugin_management::{
+        PluginCapabilityAuditSnapshot, PluginCapabilitySnapshot, PluginManagementPort,
+        PluginManagementSnapshot,
+    },
     services::{AppServices, WindowCommand},
     updates::{localized_release_notes, UpdateState},
 };
+use steward_plugin_contract::CapabilityDescriptor;
 use steward_plugin_registry::PluginPreferenceKind;
-use steward_plugin_store::{InstalledPlugin, MarketplaceEntry};
+use steward_plugin_store::{InstalledPlugin, MarketplaceEntry, MarketplaceSource};
 use steward_ui_components::palette;
 
 const LANGUAGES: [(&str, &str); 7] = [
@@ -322,7 +331,7 @@ impl StewardSettings {
         });
         let _plugin_search_subscription =
             cx.subscribe_in(&plugin_search, window, Self::on_plugin_search_event);
-        services.plugin_management().refresh();
+        services.plugin_management().sync_marketplace();
 
         Self {
             services,
@@ -1077,15 +1086,57 @@ fn render_plugins(
         })
         .collect::<Vec<_>>();
     let mut content = v_flex().gap_4().w_full().child(
-        Input::new(plugin_search)
-            .id("plugins-search")
-            .prefix(
-                Icon::new(IconName::Search)
-                    .size(px(16.0))
-                    .text_color(cx.theme().muted_foreground),
+        div()
+            .w_full()
+            .on_mouse_down_out(|_, window, cx| window.blur(cx))
+            .child(
+                Input::new(plugin_search)
+                    .id("plugins-search")
+                    .prefix(
+                        Icon::new(IconName::Search)
+                            .size(px(16.0))
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .cleanable(true)
+                    .w_full(),
+            ),
+    );
+    let refresh_port = port.clone();
+    let install_zip_port = port.clone();
+    let install_directory_port = port.clone();
+    content = content.child(
+        h_flex()
+            .w_full()
+            .flex_wrap()
+            .gap_2()
+            .child(
+                Button::new("plugin-marketplace-refresh")
+                    .label(i18n.translate("settings-plugin-sync-marketplace"))
+                    .primary()
+                    .compact()
+                    .disabled(busy)
+                    .on_click(move |_, _, _| refresh_port.sync_marketplace()),
             )
-            .cleanable(true)
-            .w_full(),
+            .child(
+                Button::new("plugin-install-zip")
+                    .label(i18n.translate("settings-plugin-install-zip"))
+                    .outline()
+                    .compact()
+                    .disabled(busy)
+                    .on_click(move |_, _, cx| {
+                        prompt_for_plugin_package(cx, install_zip_port.clone(), true);
+                    }),
+            )
+            .child(
+                Button::new("plugin-install-directory")
+                    .label(i18n.translate("settings-plugin-install-directory"))
+                    .outline()
+                    .compact()
+                    .disabled(busy)
+                    .on_click(move |_, _, cx| {
+                        prompt_for_plugin_package(cx, install_directory_port.clone(), false);
+                    }),
+            ),
     );
 
     if let Some(message) = &snapshot.message {
@@ -1097,6 +1148,14 @@ fn render_plugins(
         );
     }
     if let Some(error) = &snapshot.error {
+        content = content.child(
+            div()
+                .text_size(px(12.0))
+                .text_color(cx.theme().danger)
+                .child(error.clone()),
+        );
+    }
+    for error in &snapshot.catalog.marketplace_errors {
         content = content.child(
             div()
                 .text_size(px(12.0))
@@ -1154,7 +1213,11 @@ fn render_plugins(
             &i18n,
         );
         let update = marketplace_entry
-            .filter(|entry| compare_versions(&entry.version, &plugin.manifest.version).is_gt())
+            .filter(|entry| {
+                !entry.revoked
+                    && marketplace_entry_is_compatible(entry)
+                    && compare_versions(&entry.version, &plugin.manifest.version).is_gt()
+            })
             .cloned();
         let update_port = port.clone();
         let remove_port = port.clone();
@@ -1204,106 +1267,145 @@ fn render_plugins(
                     .on_click(move |_, _, _| reload_port.reload_developer(&reload_id)),
             );
         }
-        installed_cards = installed_cards.child(
-            v_flex()
+        let capabilities = snapshot
+            .capabilities
+            .get(&plugin_id)
+            .cloned()
+            .unwrap_or_default();
+        let audit = snapshot
+            .capability_audit
+            .get(&plugin_id)
+            .cloned()
+            .unwrap_or_default();
+        let pending_review = !plugin.history.is_empty()
+            && capabilities
+                .iter()
+                .any(|capability| capability.needs_user_grant() && capability.release_allowed);
+        let mut card = v_flex()
+            .w_full()
+            .min_w(px(0.0))
+            .gap_3()
+            .p_3()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(if pending_review {
+                cx.theme().primary
+            } else {
+                cx.theme().border
+            })
+            .bg(cx.theme().background)
+            .hover(|this| this.bg(cx.theme().muted.opacity(0.65)))
+            .child(
+                h_flex()
+                    .items_start()
+                    .gap_3()
+                    .child(render_plugin_icon(plugin.manifest.icon.as_deref(), cx))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .gap_1()
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .min_w(px(0.0))
+                                            .flex_1()
+                                            .truncate()
+                                            .text_size(px(14.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(plugin.manifest.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .px_2()
+                                            .py(px(1.0))
+                                            .rounded(px(999.0))
+                                            .bg(cx.theme().muted)
+                                            .text_size(px(10.0))
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(format!("v{}", plugin.manifest.version)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .truncate()
+                                    .text_size(px(11.0))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!(
+                                        "{} · {}",
+                                        i18n.translate("settings-plugin-author"),
+                                        author
+                                    )),
+                            ),
+                    ),
+            )
+            .child(render_installed_capabilities(
+                InstalledCapabilityView {
+                    port: port.clone(),
+                    plugin_id: &plugin_id,
+                    plugin_name: &plugin.manifest.name,
+                    publisher: &author,
+                    capabilities,
+                    audit,
+                    pending_review,
+                    busy,
+                    i18n: &i18n,
+                },
+                cx,
+            ));
+        card = card.child(
+            h_flex()
                 .w_full()
-                .min_w(px(0.0))
-                .gap_3()
-                .p_3()
-                .rounded(cx.theme().radius)
-                .border_1()
-                .border_color(cx.theme().border)
-                .bg(cx.theme().background)
-                .hover(|this| this.bg(cx.theme().muted.opacity(0.65)))
+                .items_end()
+                .justify_between()
+                .gap_2()
+                .child(actions)
                 .child(
-                    h_flex()
-                        .items_start()
-                        .gap_3()
-                        .child(render_plugin_icon(plugin.manifest.icon.as_deref(), cx))
+                    div()
+                        .id(format!("plugin-remove-{plugin_id}"))
+                        .size(px(28.0))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(7.0))
+                        .text_color(cx.theme().muted_foreground)
+                        .aria_label(i18n.translate("settings-plugin-remove"))
+                        .cursor_pointer()
+                        .hover(|this| {
+                            this.bg(cx.theme().danger.opacity(0.12))
+                                .text_color(cx.theme().danger)
+                        })
+                        .on_click(move |_, _, _| {
+                            if !busy {
+                                remove_port.remove(remove_id.clone());
+                            }
+                        })
                         .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .gap_1()
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .min_w(px(0.0))
-                                                .flex_1()
-                                                .truncate()
-                                                .text_size(px(14.0))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .child(plugin.manifest.name.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .px_2()
-                                                .py(px(1.0))
-                                                .rounded(px(999.0))
-                                                .bg(cx.theme().muted)
-                                                .text_size(px(10.0))
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(format!("v{}", plugin.manifest.version)),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .truncate()
-                                        .text_size(px(11.0))
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(format!(
-                                            "{} · {}",
-                                            i18n.translate("settings-plugin-author"),
-                                            author
-                                        )),
-                                ),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .w_full()
-                        .items_end()
-                        .justify_between()
-                        .gap_2()
-                        .child(actions)
-                        .child(
-                            div()
-                                .id(format!("plugin-remove-{plugin_id}"))
-                                .size(px(28.0))
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(7.0))
-                                .text_color(cx.theme().muted_foreground)
-                                .aria_label(i18n.translate("settings-plugin-remove"))
-                                .cursor_pointer()
-                                .hover(|this| {
-                                    this.bg(cx.theme().danger.opacity(0.12))
-                                        .text_color(cx.theme().danger)
-                                })
-                                .on_click(move |_, _, _| {
-                                    if !busy {
-                                        remove_port.remove(remove_id.clone());
-                                    }
-                                })
-                                .child(
-                                    Icon::default()
-                                        .data(include_bytes!("../../../assets/icons/trash.svg"))
-                                        .size(px(16.0)),
-                                ),
+                            Icon::default()
+                                .data(include_bytes!("../../../assets/icons/trash.svg"))
+                                .size(px(16.0)),
                         ),
                 ),
         );
+        installed_cards = installed_cards.child(card);
     }
 
     content = content.child(installed_cards);
+    content = content.child(render_marketplace(
+        port.clone(),
+        &snapshot,
+        &i18n,
+        &query,
+        busy,
+        cx,
+    ));
 
     if developer_mode {
         content = content.child(render_developer_diagnostics(
@@ -1316,6 +1418,713 @@ fn render_plugins(
     }
 
     content
+}
+
+fn prompt_for_plugin_package(cx: &mut App, port: PluginManagementPort, files: bool) {
+    let selected = cx.prompt_for_paths(PathPromptOptions {
+        files,
+        directories: !files,
+        multiple: false,
+        prompt: Some(SharedString::from(if files {
+            "Select a plugin ZIP"
+        } else {
+            "Select a plugin folder"
+        })),
+    });
+    cx.spawn(async move |_| {
+        if let Ok(Ok(Some(paths))) = selected.await {
+            if let Some(path) = paths.into_iter().next() {
+                port.install_path(path);
+            }
+        }
+    })
+    .detach();
+}
+
+fn render_marketplace(
+    port: PluginManagementPort,
+    snapshot: &PluginManagementSnapshot,
+    i18n: &Localization,
+    query: &str,
+    busy: bool,
+    cx: &mut App,
+) -> AnyElement {
+    let installed = snapshot
+        .catalog
+        .installed
+        .iter()
+        .map(|plugin| plugin.manifest.id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut latest = BTreeMap::<String, MarketplaceEntry>::new();
+    for entry in &snapshot.catalog.marketplace.entries {
+        let replace = latest.get(&entry.id).is_none_or(|current| {
+            compare_versions(&entry.version, &current.version)
+                .then_with(|| entry.build.cmp(&current.build))
+                .is_gt()
+        });
+        if replace {
+            latest.insert(entry.id.clone(), entry.clone());
+        }
+    }
+    let matching = latest
+        .into_values()
+        .filter(|entry| !installed.contains(entry.id.as_str()))
+        .filter(|entry| marketplace_matches_query(entry, query))
+        .collect::<Vec<_>>();
+
+    let content = v_flex().gap_3().w_full().child(render_section_heading(
+        i18n.translate("settings-plugin-marketplace"),
+        matching.len(),
+        cx,
+    ));
+    if matching.is_empty() {
+        return content
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(i18n.translate("settings-plugin-marketplace-empty")),
+            )
+            .into_any_element();
+    }
+
+    let mut cards = div().w_full().grid().grid_cols(2).gap_3();
+    for entry in matching {
+        let install_port = port.clone();
+        let install_id = entry.id.clone();
+        let source_label = match entry.source {
+            MarketplaceSource::Local => i18n.translate("settings-plugin-local"),
+            MarketplaceSource::Remote => i18n.translate("settings-plugin-remote"),
+        };
+        let channel_label = entry
+            .channel
+            .as_deref()
+            .filter(|channel| *channel == "preview")
+            .map(|_| i18n.translate("settings-plugin-preview-channel"));
+        let description = if entry.description.trim().is_empty() {
+            i18n.translate("settings-plugin-no-description")
+        } else {
+            entry.description.clone()
+        };
+        let author = entry
+            .author
+            .as_deref()
+            .filter(|author| !author.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| i18n.translate("settings-plugin-unknown-publisher"));
+        let mut card = v_flex()
+            .w_full()
+            .min_w(px(0.0))
+            .gap_3()
+            .p_3()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background)
+            .child(
+                h_flex()
+                    .items_start()
+                    .gap_3()
+                    .child(render_plugin_icon(entry.icon.as_deref(), cx))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .gap_1()
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .min_w(px(0.0))
+                                            .flex_1()
+                                            .truncate()
+                                            .text_size(px(14.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(entry.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .px_2()
+                                            .py(px(1.0))
+                                            .rounded(px(999.0))
+                                            .bg(cx.theme().muted)
+                                            .text_size(px(10.0))
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(format!("v{}", entry.version)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .truncate()
+                                    .text_size(px(11.0))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!("{author} · {source_label}")),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(cx.theme().foreground)
+                    .child(description),
+            );
+        if !entry.categories.is_empty() {
+            card = card.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(entry.categories.join(" · ")),
+            );
+        }
+        let publisher = entry
+            .publisher_id
+            .as_deref()
+            .or_else(|| {
+                (!entry.publisher_key_id.is_empty()).then_some(entry.publisher_key_id.as_str())
+            })
+            .map(compact_identifier)
+            .unwrap_or_else(|| i18n.translate("settings-plugin-unknown-publisher"));
+        card = card.child(
+            div()
+                .text_size(px(10.0))
+                .text_color(cx.theme().muted_foreground)
+                .child(format!(
+                    "{}: {publisher}",
+                    i18n.translate("settings-plugin-publisher")
+                )),
+        );
+        if !entry.artifact_sha256.is_empty() {
+            card = card.child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!(
+                        "{}: {}",
+                        i18n.translate("settings-plugin-package-hash"),
+                        compact_identifier(&entry.artifact_sha256)
+                    )),
+            );
+        }
+        let compatible = marketplace_entry_is_compatible(&entry);
+        if let Some(version) = entry.min_host_version.as_deref() {
+            card = card.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(if compatible {
+                        cx.theme().muted_foreground
+                    } else {
+                        cx.theme().danger
+                    })
+                    .child(
+                        i18n.translate("settings-plugin-requires-host")
+                            .replace("{$version}", version)
+                            .replace("{ $version }", version),
+                    ),
+            );
+        }
+        card = card.child(render_marketplace_capabilities(
+            &entry.capabilities,
+            &author,
+            i18n,
+            cx,
+        ));
+        if let Some(channel) = channel_label {
+            card = card.child(div().text_size(px(10.0)).child(channel));
+        }
+        if entry.revoked {
+            card = card.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().danger)
+                    .child(
+                        entry
+                            .revoked_reason
+                            .clone()
+                            .unwrap_or_else(|| "This plugin is unavailable.".into()),
+                    ),
+            );
+        }
+        card = card.child(
+            h_flex().w_full().justify_end().child(
+                Button::new(format!("plugin-marketplace-install-{}", entry.id))
+                    .label(i18n.translate("settings-plugin-install"))
+                    .primary()
+                    .compact()
+                    .disabled(
+                        busy || entry.revoked
+                            || entry.download_url.is_none()
+                                && entry.source == MarketplaceSource::Remote,
+                    )
+                    .disabled(!compatible)
+                    .on_click(move |_, _, _| install_port.install(install_id.clone())),
+            ),
+        );
+        cards = cards.child(card);
+    }
+    content.child(cards).into_any_element()
+}
+
+fn marketplace_matches_query(entry: &MarketplaceEntry, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    entry.name.to_lowercase().contains(query)
+        || entry.id.to_lowercase().contains(query)
+        || entry
+            .author
+            .as_deref()
+            .is_some_and(|author| author.to_lowercase().contains(query))
+        || entry.description.to_lowercase().contains(query)
+        || entry
+            .categories
+            .iter()
+            .any(|category| category.to_lowercase().contains(query))
+        || entry
+            .capabilities
+            .iter()
+            .any(|capability| capability.permission.to_lowercase().contains(query))
+}
+
+fn marketplace_entry_is_compatible(entry: &MarketplaceEntry) -> bool {
+    let Some(required) = entry.min_host_version.as_deref() else {
+        return true;
+    };
+    let Ok(required) = semver::Version::parse(required) else {
+        return false;
+    };
+    let Ok(current) = semver::Version::parse(steward_plugin_contract::HOST_API_VERSION) else {
+        return false;
+    };
+    required <= current
+}
+
+fn render_marketplace_capabilities(
+    capabilities: &[CapabilityDescriptor],
+    publisher: &str,
+    i18n: &Localization,
+    cx: &App,
+) -> AnyElement {
+    if capabilities.is_empty() {
+        return div()
+            .text_size(px(11.0))
+            .text_color(cx.theme().muted_foreground)
+            .child(i18n.translate("settings-plugin-no-capabilities"))
+            .into_any_element();
+    }
+
+    let grouped = grouped_capabilities(capabilities);
+    let mut section = v_flex()
+        .w_full()
+        .gap_2()
+        .p_2()
+        .rounded(px(8.0))
+        .bg(cx.theme().muted)
+        .child(
+            h_flex()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(i18n.translate("settings-plugin-capabilities")),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.0))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(capabilities.len().to_string()),
+                ),
+        );
+
+    for (category, descriptors) in grouped {
+        let mut group = v_flex().w_full().gap_1().child(
+            div()
+                .text_size(px(10.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(cx.theme().muted_foreground)
+                .child(category.label(i18n)),
+        );
+        for descriptor in descriptors {
+            group = group.child(
+                v_flex()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .gap_1()
+                    .p_2()
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().background)
+                    .child(
+                        div()
+                            .w_full()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(capability_label(&descriptor.permission, i18n)),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .text_size(px(9.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!(
+                                "{} · {}",
+                                scope_label(&descriptor.scope, i18n),
+                                sensitivity_label(descriptor.sensitive, i18n)
+                            )),
+                    ),
+            );
+        }
+        section = section.child(group);
+    }
+
+    section
+        .child(
+            div()
+                .text_size(px(9.0))
+                .text_color(cx.theme().muted_foreground)
+                .child(replace_placeholder(
+                    i18n.translate("settings-plugin-capability-publisher-declared"),
+                    "publisher",
+                    publisher,
+                )),
+        )
+        .into_any_element()
+}
+
+struct InstalledCapabilityView<'a> {
+    port: PluginManagementPort,
+    plugin_id: &'a str,
+    plugin_name: &'a str,
+    publisher: &'a str,
+    capabilities: Vec<PluginCapabilitySnapshot>,
+    audit: Vec<PluginCapabilityAuditSnapshot>,
+    pending_review: bool,
+    busy: bool,
+    i18n: &'a Rc<Localization>,
+}
+
+fn render_installed_capabilities(view: InstalledCapabilityView<'_>, cx: &App) -> AnyElement {
+    let InstalledCapabilityView {
+        port,
+        plugin_id,
+        plugin_name,
+        publisher,
+        capabilities,
+        audit,
+        pending_review,
+        busy,
+        i18n,
+    } = view;
+    if capabilities.is_empty() {
+        return div()
+            .text_size(px(11.0))
+            .text_color(cx.theme().muted_foreground)
+            .child(i18n.translate("settings-plugin-no-capabilities"))
+            .into_any_element();
+    }
+
+    let grouped =
+        grouped_capabilities(capabilities.iter().map(|capability| &capability.descriptor));
+    let mut section = v_flex()
+        .w_full()
+        .gap_2()
+        .p_2()
+        .rounded(px(8.0))
+        .bg(cx.theme().muted)
+        .child(
+            h_flex()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(i18n.translate("settings-plugin-capabilities")),
+                )
+                .child(
+                    div()
+                        .text_size(px(9.0))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(i18n.translate("settings-plugin-capability-applies-immediately")),
+                ),
+        );
+
+    if pending_review
+        && capabilities
+            .iter()
+            .any(|capability| capability.needs_user_grant() && capability.release_allowed)
+    {
+        section = section.child(
+            v_flex()
+                .gap_1()
+                .p_2()
+                .rounded(px(6.0))
+                .bg(cx.theme().primary.opacity(0.1))
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(i18n.translate("settings-plugin-capability-review-required")),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.0))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(i18n.translate("settings-plugin-capability-review-description")),
+                ),
+        );
+    }
+
+    for (category, descriptors) in grouped {
+        let mut group = v_flex().w_full().gap_1().child(
+            div()
+                .text_size(px(10.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(cx.theme().muted_foreground)
+                .child(category.label(i18n)),
+        );
+        for descriptor in descriptors {
+            let snapshot = capabilities
+                .iter()
+                .find(|capability| capability.descriptor == *descriptor)
+                .expect("grouped capability belongs to the plugin snapshot");
+            let status_key = if snapshot.legacy_compatible {
+                "settings-plugin-capability-legacy"
+            } else if snapshot.automatic {
+                "settings-plugin-capability-automatic"
+            } else if !snapshot.release_allowed {
+                "settings-plugin-capability-blocked"
+            } else if snapshot.allowed() {
+                "settings-plugin-capability-granted"
+            } else {
+                "settings-plugin-capability-denied"
+            };
+            let mut actions = h_flex().flex_shrink_0().gap_1();
+            if snapshot.needs_user_grant() && snapshot.release_allowed {
+                let allow_port = port.clone();
+                let allow_plugin = plugin_id.to_owned();
+                let allow_capability = descriptor.permission.clone();
+                let allow_scope = descriptor.scope.clone();
+                actions = actions.child(
+                    Button::new(format!(
+                        "plugin-capability-allow-{plugin_id}-{}-{}",
+                        descriptor.permission, descriptor.scope
+                    ))
+                    .label(i18n.translate("settings-plugin-capability-allow"))
+                    .primary()
+                    .compact()
+                    .disabled(busy)
+                    .on_click(move |_, _, _| {
+                        allow_port.grant_capability(
+                            allow_plugin.clone(),
+                            allow_capability.clone(),
+                            allow_scope.clone(),
+                        );
+                    }),
+                );
+            }
+            if !snapshot.grant_ids.is_empty() {
+                let revoke_port = port.clone();
+                let revoke_plugin = plugin_id.to_owned();
+                let revoke_capability = descriptor.permission.clone();
+                let revoke_scope = descriptor.scope.clone();
+                actions = actions.child(
+                    Button::new(format!(
+                        "plugin-capability-revoke-{plugin_id}-{}-{}",
+                        descriptor.permission, descriptor.scope
+                    ))
+                    .label(i18n.translate("settings-plugin-capability-revoke"))
+                    .outline()
+                    .compact()
+                    .disabled(busy)
+                    .on_click(move |_, _, _| {
+                        revoke_port.revoke_capability(
+                            revoke_plugin.clone(),
+                            revoke_capability.clone(),
+                            revoke_scope.clone(),
+                        );
+                    }),
+                );
+            }
+
+            group = group.child(
+                h_flex()
+                    .w_full()
+                    .items_start()
+                    .justify_between()
+                    .gap_2()
+                    .p_2()
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().background)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .gap_1()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(capability_label(&descriptor.permission, i18n)),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .text_size(px(9.0))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!(
+                                        "{} · {} · {}",
+                                        scope_label(&descriptor.scope, i18n),
+                                        sensitivity_label(descriptor.sensitive, i18n),
+                                        i18n.translate(status_key)
+                                    )),
+                            ),
+                    )
+                    .child(actions),
+            );
+        }
+        section = section.child(group);
+    }
+
+    section = section.child(
+        div()
+            .text_size(px(9.0))
+            .text_color(cx.theme().muted_foreground)
+            .child(replace_placeholder(
+                i18n.translate("settings-plugin-capability-publisher-declared"),
+                "publisher",
+                publisher,
+            )),
+    );
+    let denied = audit
+        .into_iter()
+        .filter(|entry| {
+            matches!(
+                entry.outcome.as_str(),
+                "denied" | "permission_denied" | "host_failure"
+            )
+        })
+        .collect::<Vec<_>>();
+    if denied.is_empty() {
+        section = section.child(
+            div()
+                .text_size(px(9.0))
+                .text_color(cx.theme().muted_foreground)
+                .child(i18n.translate("settings-plugin-capability-no-recent-denied")),
+        );
+    } else {
+        let denied_count = denied.len();
+        let plugin_name = plugin_name.to_owned();
+        let i18n = i18n.clone();
+        section = section.child(
+            Button::new(format!("plugin-capability-denied-{plugin_id}"))
+                .label(format!(
+                    "{} ({denied_count})",
+                    i18n.translate("settings-plugin-capability-recent-denied")
+                ))
+                .outline()
+                .compact()
+                .on_click(move |_, window, cx| {
+                    open_denied_capability_dialog(
+                        window,
+                        cx,
+                        plugin_name.clone(),
+                        denied.clone(),
+                        i18n.clone(),
+                    );
+                }),
+        );
+    }
+    section.into_any_element()
+}
+
+fn open_denied_capability_dialog(
+    window: &mut Window,
+    cx: &mut App,
+    plugin_name: String,
+    denied: Vec<PluginCapabilityAuditSnapshot>,
+    i18n: Rc<Localization>,
+) {
+    let title = replace_placeholder(
+        i18n.translate("settings-plugin-capability-recent-denied-title"),
+        "plugin",
+        &plugin_name,
+    );
+    window.open_dialog(cx, move |dialog, _, cx| {
+        dialog
+            .title(title.clone())
+            .close_button(true)
+            .w(px(640.0))
+            .child(
+                v_flex()
+                    .w_full()
+                    .max_h(px(420.0))
+                    .gap_2()
+                    .overflow_y_scrollbar()
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(
+                                i18n.translate(
+                                    "settings-plugin-capability-recent-denied-description",
+                                ),
+                            ),
+                    )
+                    .children(denied.iter().rev().map(|entry| {
+                        let mut row = v_flex()
+                            .w_full()
+                            .gap_1()
+                            .p_2()
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(capability_label(&entry.capability, &i18n)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!(
+                                        "{} · {}",
+                                        scope_label(&entry.scope, &i18n),
+                                        entry.outcome
+                                    )),
+                            );
+                        if let Some(detail) = &entry.detail {
+                            row = row.child(
+                                div()
+                                    .text_size(px(9.0))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(detail.clone()),
+                            );
+                        }
+                        row
+                    })),
+            )
+            .footer(
+                DialogFooter::new().justify_end().child(
+                    Button::new("capability-denied-dialog-close")
+                        .label(i18n.translate("settings-plugin-capability-consent-cancel"))
+                        .outline()
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                ),
+            )
+    });
 }
 
 fn render_developer_diagnostics(

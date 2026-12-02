@@ -15,12 +15,14 @@ use gpui::{
     IntoElement, ParentElement, PathPromptOptions, Render, Styled, TitlebarOptions, Window,
     WindowBounds, WindowKind, WindowOptions,
 };
-use nsh_engine::{HostCall, HostChannel, HostReply};
+use nsh_engine::{HostCall, HostChannel, HostReply, OpenUrlRequest};
 use nsh_platform_gpui::{AppOptions, AppView};
+#[cfg(test)]
+use steward_plugin_contract::capabilities::CLIPBOARD_HISTORY;
 use steward_plugin_contract::capabilities::{
     EXEC_CANCEL, EXEC_RUN, FS_CANCEL_WALK, FS_GRANTS, FS_PICK, FS_READ_TEXT, FS_WALK,
     FS_WRITE_TEXT, NAVIGATION_BACK, NAVIGATION_CLOSE, NAVIGATION_SET_TITLE, NET_FETCH,
-    SYSTEM_APPLICATIONS, SYSTEM_OPEN_PATH, SYSTEM_OPEN_WITH, SYSTEM_REVEAL_PATH,
+    SYSTEM_APPLICATIONS, SYSTEM_OPEN_PATH, SYSTEM_OPEN_URL, SYSTEM_OPEN_WITH, SYSTEM_REVEAL_PATH,
 };
 use steward_plugin_contract::host_api::{
     parse_call_data, require_null_payload, CalendarHolidaysRequest, CancelWalkRequest,
@@ -638,6 +640,48 @@ fn start_holiday_worker(cache_dir: PathBuf) -> crossbeam_channel::Sender<Holiday
     tx
 }
 
+#[derive(Clone)]
+struct RuntimeGrantGate {
+    authorization: PluginAuthorization,
+    data_dir: PathBuf,
+}
+
+impl RuntimeGrantGate {
+    fn allows(&self, capability: &str) -> bool {
+        self.allows_scope(capability, "host=steward")
+    }
+
+    fn allows_scope(&self, capability: &str, scope: &str) -> bool {
+        self.authorization.legacy_compatibility
+            || self
+                .authorization
+                .active_grants(&self.data_dir)
+                .is_ok_and(|grants| grants.contains(&(capability.to_owned(), scope.to_owned())))
+    }
+}
+
+fn require_runtime_grant(
+    gate: &RuntimeGrantGate,
+    audit: &CapabilityAuditSink,
+    call: HostCall,
+    capability: &str,
+) -> Option<HostCall> {
+    if gate.allows(capability) {
+        return Some(call);
+    }
+    audit.record_outcome(
+        capability,
+        "host=steward",
+        "denied",
+        "origin=host_call;reason=permission_revoked",
+    );
+    call.reject_code(
+        HostErrorCode::PermissionDenied,
+        format!("{capability} is not allowed for this plugin version"),
+    );
+    None
+}
+
 fn run_child_window(
     start: PluginProcessStart,
     launch: PluginLaunch,
@@ -649,6 +693,10 @@ fn run_child_window(
     let host_plugin_id = initial.plugin_id.clone();
     let secrets = Arc::new(SecretStore::new(&data_dir, &host_plugin_id));
     let audit = CapabilityAuditSink::new(&data_dir, &launch.authorization);
+    let grant_gate = RuntimeGrantGate {
+        authorization: launch.authorization.clone(),
+        data_dir: data_dir.clone(),
+    };
     let file_access = FileAccess {
         data_dir: data_dir.clone(),
         plugin_id: launch.authorization.plugin_id.clone(),
@@ -711,6 +759,36 @@ fn run_child_window(
     let pending_executions = Arc::new(Mutex::new(HashMap::<u64, HostReply>::new()));
     let host = HostChannel::new();
     host.set_params(launch.params.clone());
+    host.handle_open_url({
+        let audit = audit.clone();
+        let gate = grant_gate.clone();
+        move |request: OpenUrlRequest| {
+            let url = request.url().to_owned();
+            let scheme = url
+                .split_once(':')
+                .map(|(scheme, _)| scheme.to_ascii_lowercase())
+                .unwrap_or_default();
+            let scope = format!("scheme={scheme}");
+            if !gate.allows_scope(SYSTEM_OPEN_URL, &scope) {
+                audit.record_outcome(
+                    SYSTEM_OPEN_URL,
+                    &scope,
+                    "denied",
+                    "origin=open_url;reason=permission_revoked",
+                );
+                request.handled();
+                return;
+            }
+            audit.record_outcome(SYSTEM_OPEN_URL, &scope, "allowed", "origin=open_url");
+            match crate::launch::open_url(&url) {
+                Ok(()) => request.handled(),
+                Err(error) => {
+                    tracing::warn!(%url, %error, "open approved plugin URL");
+                    request.handled();
+                }
+            }
+        }
+    });
     host.handle("steward.preferences.get", {
         let preferences = launch.preferences.clone();
         let audit = audit.clone();
@@ -912,7 +990,13 @@ fn run_child_window(
     host.handle("steward.clipboard.history", {
         let data_dir = data_dir.clone();
         let audit = audit.clone();
+        let gate = grant_gate.clone();
         move |call| {
+            let Some(call) =
+                require_runtime_grant(&gate, &audit, call, "steward.clipboard.history")
+            else {
+                return;
+            };
             audit.record("steward.clipboard.history");
             if let Err(error) = require_null_payload("steward.clipboard.history", call.data()) {
                 call.reject_host_error(error);
@@ -924,7 +1008,12 @@ fn run_child_window(
     });
     host.handle("steward.clipboard.write", {
         let audit = audit.clone();
+        let gate = grant_gate.clone();
         move |call: HostCall| {
+            let Some(call) = require_runtime_grant(&gate, &audit, call, "steward.clipboard.write")
+            else {
+                return;
+            };
             audit.record("steward.clipboard.write");
             let request = match parse_call_data::<ClipboardWriteRequest>(
                 "steward.clipboard.write",
@@ -1104,7 +1193,13 @@ fn run_child_window(
         let cache_dir = data_dir.join("calendar-holidays");
         let worker = Arc::new(OnceLock::new());
         let audit = audit.clone();
+        let gate = grant_gate.clone();
         move |call| {
+            let Some(call) =
+                require_runtime_grant(&gate, &audit, call, "steward.calendar.holidays")
+            else {
+                return;
+            };
             audit.record("steward.calendar.holidays");
             let request = match parse_call_data::<CalendarHolidaysRequest>(
                 "steward.calendar.holidays",
@@ -1144,7 +1239,11 @@ fn run_child_window(
     host.handle(FS_PICK, {
         let picker = picker_tx.clone();
         let audit = audit.clone();
+        let gate = grant_gate.clone();
         move |call: HostCall| {
+            let Some(call) = require_runtime_grant(&gate, &audit, call, FS_PICK) else {
+                return;
+            };
             audit.record(FS_PICK);
             let request = match parse_call_data::<PathPickRequest>(FS_PICK, call.data()) {
                 Ok(request) => request,
@@ -1198,7 +1297,11 @@ fn run_child_window(
     host.handle(FS_WALK, {
         let files = files.clone();
         let audit = audit.clone();
+        let gate = grant_gate.clone();
         move |call: HostCall| {
+            let Some(call) = require_runtime_grant(&gate, &audit, call, FS_WALK) else {
+                return;
+            };
             audit.record(FS_WALK);
             let request = match parse_call_data::<WalkRequest>(FS_WALK, call.data()) {
                 Ok(request) => request,
@@ -1230,7 +1333,11 @@ fn run_child_window(
     host.handle(FS_READ_TEXT, {
         let files = files.clone();
         let audit = audit.clone();
+        let gate = grant_gate.clone();
         move |call: HostCall| {
+            let Some(call) = require_runtime_grant(&gate, &audit, call, FS_READ_TEXT) else {
+                return;
+            };
             audit.record(FS_READ_TEXT);
             let request = match parse_call_data::<ReadTextRequest>(FS_READ_TEXT, call.data()) {
                 Ok(request) => request,
@@ -1259,7 +1366,11 @@ fn run_child_window(
     host.handle(FS_WRITE_TEXT, {
         let files = files.clone();
         let audit = audit.clone();
+        let gate = grant_gate.clone();
         move |call: HostCall| {
+            let Some(call) = require_runtime_grant(&gate, &audit, call, FS_WRITE_TEXT) else {
+                return;
+            };
             audit.record(FS_WRITE_TEXT);
             let request = match parse_call_data::<WriteTextRequest>(FS_WRITE_TEXT, call.data()) {
                 Ok(request) => request,
@@ -1299,7 +1410,11 @@ fn run_child_window(
     host.handle(SYSTEM_OPEN_PATH, {
         let system = system.clone();
         let audit = audit.clone();
+        let gate = grant_gate.clone();
         move |call: HostCall| {
+            let Some(call) = require_runtime_grant(&gate, &audit, call, SYSTEM_OPEN_PATH) else {
+                return;
+            };
             audit.record(SYSTEM_OPEN_PATH);
             let request = match parse_call_data::<SystemPathRequest>(SYSTEM_OPEN_PATH, call.data())
             {
@@ -1325,7 +1440,11 @@ fn run_child_window(
     host.handle(SYSTEM_REVEAL_PATH, {
         let system = system.clone();
         let audit = audit.clone();
+        let gate = grant_gate.clone();
         move |call: HostCall| {
+            let Some(call) = require_runtime_grant(&gate, &audit, call, SYSTEM_REVEAL_PATH) else {
+                return;
+            };
             audit.record(SYSTEM_REVEAL_PATH);
             let request =
                 match parse_call_data::<SystemPathRequest>(SYSTEM_REVEAL_PATH, call.data()) {
@@ -1351,7 +1470,11 @@ fn run_child_window(
     host.handle(SYSTEM_APPLICATIONS, {
         let system = system.clone();
         let audit = audit.clone();
+        let gate = grant_gate.clone();
         move |call: HostCall| {
+            let Some(call) = require_runtime_grant(&gate, &audit, call, SYSTEM_APPLICATIONS) else {
+                return;
+            };
             audit.record(SYSTEM_APPLICATIONS);
             if let Err(error) = require_null_payload(SYSTEM_APPLICATIONS, call.data()) {
                 call.reject_host_error(error);
@@ -1366,7 +1489,11 @@ fn run_child_window(
     host.handle(SYSTEM_OPEN_WITH, {
         let system = system.clone();
         let audit = audit.clone();
+        let gate = grant_gate.clone();
         move |call: HostCall| {
+            let Some(call) = require_runtime_grant(&gate, &audit, call, SYSTEM_OPEN_WITH) else {
+                return;
+            };
             audit.record(SYSTEM_OPEN_WITH);
             let request =
                 match parse_call_data::<SystemOpenWithRequest>(SYSTEM_OPEN_WITH, call.data()) {
@@ -1392,7 +1519,11 @@ fn run_child_window(
     host.handle(NET_FETCH, {
         let network = network.clone();
         let audit = audit.clone();
+        let gate = grant_gate.clone();
         move |call: HostCall| {
+            let Some(call) = require_runtime_grant(&gate, &audit, call, NET_FETCH) else {
+                return;
+            };
             audit.record(NET_FETCH);
             let request = match NetworkRequest::from_value(call.data()) {
                 Ok(request) => request,
@@ -1411,7 +1542,11 @@ fn run_child_window(
         let events = events.clone();
         let pending = pending_executions.clone();
         let audit = audit.clone();
+        let gate = grant_gate.clone();
         move |call: HostCall| {
+            let Some(call) = require_runtime_grant(&gate, &audit, call, EXEC_RUN) else {
+                return;
+            };
             audit.record(EXEC_RUN);
             let request = match parse_execution_request(call.data()) {
                 Ok(request) => request,
@@ -1633,6 +1768,11 @@ fn run_child_window(
                                         data_dir: Some(
                                             nsh_data_dir.clone().join(&request.plugin_id),
                                         ),
+                                        // Steward owns the GPUI window. Let NSH
+                                        // mount the bundle root inside this AppView
+                                        // instead of opening an implicit second
+                                        // desktop window that has no host content.
+                                        inline_root: true,
                                         limits: plugin_limits(),
                                         host: host.clone(),
                                         ..AppOptions::default()
@@ -2752,6 +2892,45 @@ mod tests {
                 && entry.scope == "executable=git.exe;cwd=D:\\projects"
                 && entry.outcome == "denied"
         }));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn runtime_grant_gate_observes_revocation_without_a_restart() {
+        let dir = std::env::temp_dir().join(format!(
+            "steward-plugin-runtime-grant-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let storage = Storage::open_at(&dir).unwrap();
+        let grant = storage
+            .grant_capability(&steward_storage::NewCapabilityGrant {
+                plugin_id: "com.example.audit".into(),
+                publisher_fingerprint: "SHA256:publisher".into(),
+                version_range: "^1".into(),
+                capability: CLIPBOARD_HISTORY.into(),
+                scope: "host=steward".into(),
+                granted_at: 1,
+            })
+            .unwrap();
+        let gate = RuntimeGrantGate {
+            authorization: PluginAuthorization {
+                plugin_id: "com.example.audit".into(),
+                publisher_fingerprint: "SHA256:publisher".into(),
+                version: "1.0.0".into(),
+                features: vec![CLIPBOARD_HISTORY.into()],
+                legacy_compatibility: false,
+                declared_capabilities: Default::default(),
+                granted_capabilities: Default::default(),
+            },
+            data_dir: dir.clone(),
+        };
+        assert!(gate.allows(CLIPBOARD_HISTORY));
+        storage.revoke_capability(grant.id, 2).unwrap();
+        assert!(!gate.allows(CLIPBOARD_HISTORY));
         std::fs::remove_dir_all(dir).ok();
     }
 }

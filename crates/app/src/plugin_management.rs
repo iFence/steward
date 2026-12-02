@@ -26,7 +26,6 @@ use steward_plugin_store::{
 use steward_storage::{NewCapabilityGrant, Storage};
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub(crate) struct PluginCapabilitySnapshot {
     pub(crate) descriptor: CapabilityDescriptor,
     pub(crate) grant_ids: Vec<i64>,
@@ -35,11 +34,17 @@ pub(crate) struct PluginCapabilitySnapshot {
     pub(crate) release_allowed: bool,
 }
 
-#[allow(dead_code)]
 impl PluginCapabilitySnapshot {
     pub(crate) fn allowed(&self) -> bool {
         self.release_allowed
             && (self.automatic || self.legacy_compatible || !self.grant_ids.is_empty())
+    }
+
+    pub(crate) fn needs_user_grant(&self) -> bool {
+        self.descriptor.sensitive
+            && !self.automatic
+            && !self.legacy_compatible
+            && self.grant_ids.is_empty()
     }
 }
 
@@ -48,7 +53,6 @@ pub(crate) struct PluginManagementSnapshot {
     pub(crate) busy: bool,
     pub(crate) catalog: PluginCatalog,
     pub(crate) publishers: BTreeMap<String, PluginPublisherSnapshot>,
-    #[allow(dead_code)]
     pub(crate) capabilities: BTreeMap<String, Vec<PluginCapabilitySnapshot>>,
     pub(crate) preferences: BTreeMap<String, BTreeMap<String, Value>>,
     pub(crate) capability_audit: BTreeMap<String, Vec<PluginCapabilityAuditSnapshot>>,
@@ -85,7 +89,9 @@ pub(crate) struct PluginPublisherSnapshot {
 #[derive(Debug, Clone)]
 pub(crate) struct PluginCapabilityAuditSnapshot {
     pub(crate) capability: String,
+    pub(crate) scope: String,
     pub(crate) outcome: String,
+    pub(crate) detail: Option<String>,
 }
 
 #[derive(Clone)]
@@ -118,15 +124,21 @@ impl PluginManagementPort {
         };
         let state = port.state.clone();
         let revision = port.revision.clone();
+        let initial_storage = Storage::open_at(store.data_dir()).ok();
+        publish_snapshot(
+            &store,
+            initial_storage.as_ref(),
+            &state,
+            &revision,
+            None,
+            None,
+        );
         std::thread::spawn(move || {
             let storage = Storage::open_at(store.data_dir()).ok();
             while let Ok(command) = rx.recv() {
                 set_busy(&state, &revision, true, None, None);
                 let outcome = match command {
-                    Command::Refresh => Ok(None),
-                    Command::SyncMarketplace => store.sync_marketplace().map(|report| {
-                        Some(format!("Indexed {} plugin package(s).", report.entries))
-                    }),
+                    Command::SyncMarketplace => sync_marketplaces(&store).map(Some),
                     Command::Install(plugin_id) => store
                         .install_from_marketplace(&plugin_id)
                         .map(|operation| Some(operation_message(operation))),
@@ -182,33 +194,7 @@ impl PluginManagementPort {
                     Ok(message) => (message, None),
                     Err(error) => (None, Some(format!("{error:#}"))),
                 };
-                let catalog = store.catalog();
-                let publishers = publisher_snapshots(&store);
-                let capabilities = storage
-                    .as_ref()
-                    .map(|storage| capability_snapshots(&catalog, storage))
-                    .unwrap_or_default();
-                let preferences = storage
-                    .as_ref()
-                    .map(|storage| preference_snapshots(&catalog, storage))
-                    .unwrap_or_default();
-                let capability_audit = storage
-                    .as_ref()
-                    .map(|storage| capability_audit_snapshots(&catalog, storage))
-                    .unwrap_or_default();
-                if let Ok(mut current) = state.write() {
-                    *current = PluginManagementSnapshot {
-                        busy: false,
-                        catalog,
-                        publishers,
-                        capabilities,
-                        preferences,
-                        capability_audit,
-                        message,
-                        error,
-                    };
-                }
-                revision.fetch_add(1, Ordering::Release);
+                publish_snapshot(&store, storage.as_ref(), &state, &revision, message, error);
             }
         });
         port
@@ -225,21 +211,14 @@ impl PluginManagementPort {
         self.revision.load(Ordering::Acquire)
     }
 
-    pub(crate) fn refresh(&self) {
-        self.send(Command::Refresh);
-    }
-
-    #[allow(dead_code)]
     pub(crate) fn sync_marketplace(&self) {
         self.send(Command::SyncMarketplace);
     }
 
-    #[allow(dead_code)]
     pub(crate) fn install(&self, plugin_id: impl Into<String>) {
         self.send(Command::Install(plugin_id.into()));
     }
 
-    #[allow(dead_code)]
     pub(crate) fn install_path(&self, path: impl Into<PathBuf>) {
         self.send(Command::InstallPath(path.into()));
     }
@@ -256,7 +235,6 @@ impl PluginManagementPort {
         self.send(Command::Rollback(plugin_id.into()));
     }
 
-    #[allow(dead_code)]
     pub(crate) fn grant_capability(
         &self,
         plugin_id: impl Into<String>,
@@ -270,7 +248,6 @@ impl PluginManagementPort {
         });
     }
 
-    #[allow(dead_code)]
     pub(crate) fn revoke_capability(
         &self,
         plugin_id: impl Into<String>,
@@ -282,6 +259,88 @@ impl PluginManagementPort {
             capability: capability.into(),
             scope: scope.into(),
         });
+    }
+
+    pub(crate) fn missing_launch_capabilities(
+        &self,
+        plugin_id: &str,
+    ) -> Result<Vec<PluginCapabilitySnapshot>> {
+        let data_dir = self
+            .data_dir
+            .as_ref()
+            .context("plugin management is unavailable")?;
+        let current = self.snapshot();
+        if !current
+            .catalog
+            .installed
+            .iter()
+            .any(|plugin| plugin.manifest.id == plugin_id)
+        {
+            anyhow::bail!("plugin '{plugin_id}' is not installed");
+        }
+        let storage = Storage::open_at(data_dir)?;
+        Ok(capability_snapshots(&current.catalog, &storage)
+            .remove(plugin_id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(PluginCapabilitySnapshot::needs_user_grant)
+            .collect())
+    }
+
+    /// Applies the launch consent decision synchronously so the caller can
+    /// start the plugin only after every grantable requested capability has
+    /// been persisted. Blocked capabilities are intentionally left denied.
+    pub(crate) fn grant_launch_capabilities(&self, plugin_id: &str) -> Result<usize> {
+        let data_dir = self
+            .data_dir
+            .as_ref()
+            .context("plugin management is unavailable")?;
+        let current = self.snapshot();
+        let plugin = current
+            .catalog
+            .installed
+            .iter()
+            .find(|plugin| plugin.manifest.id == plugin_id)
+            .with_context(|| format!("plugin '{plugin_id}' is not installed"))?;
+        let inspection = plugin
+            .inspection
+            .as_ref()
+            .with_context(|| format!("plugin '{plugin_id}' failed package inspection"))?;
+        let storage = Storage::open_at(data_dir)?;
+        let required = capability_snapshots(&current.catalog, &storage)
+            .remove(plugin_id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(PluginCapabilitySnapshot::needs_user_grant)
+            .filter(|capability| capability.release_allowed)
+            .collect::<Vec<_>>();
+
+        for capability in &required {
+            grant_declared_capability(
+                &storage,
+                plugin_id,
+                inspection,
+                &capability.descriptor.permission,
+                &capability.descriptor.scope,
+            )?;
+        }
+
+        let capabilities = capability_snapshots(&current.catalog, &storage);
+        let capability_audit = capability_audit_snapshots(&current.catalog, &storage);
+        if let Ok(mut state) = self.state.write() {
+            state.capabilities = capabilities;
+            state.capability_audit = capability_audit;
+            state.message = (!required.is_empty()).then(|| {
+                format!(
+                    "Allowed {} requested capability scope(s) for {}.",
+                    required.len(),
+                    inspection.name
+                )
+            });
+            state.error = None;
+        }
+        self.revision.fetch_add(1, Ordering::Release);
+        Ok(required.len())
     }
 
     pub(crate) fn set_preference(
@@ -387,7 +446,6 @@ impl PluginManagementPort {
         self.revision.fetch_add(1, Ordering::Release);
     }
 
-    #[allow(dead_code)]
     pub(crate) fn show_error(&self, error: String) {
         if let Ok(mut current) = self.state.write() {
             current.error = Some(error);
@@ -401,6 +459,40 @@ impl PluginManagementPort {
             let _ = commands.send(command);
         }
     }
+}
+
+fn publish_snapshot(
+    store: &PluginStore,
+    storage: Option<&Storage>,
+    state: &Arc<RwLock<PluginManagementSnapshot>>,
+    revision: &Arc<AtomicU64>,
+    message: Option<String>,
+    error: Option<String>,
+) {
+    let catalog = store.catalog();
+    let publishers = publisher_snapshots(store);
+    let capabilities = storage
+        .map(|storage| capability_snapshots(&catalog, storage))
+        .unwrap_or_default();
+    let preferences = storage
+        .map(|storage| preference_snapshots(&catalog, storage))
+        .unwrap_or_default();
+    let capability_audit = storage
+        .map(|storage| capability_audit_snapshots(&catalog, storage))
+        .unwrap_or_default();
+    if let Ok(mut current) = state.write() {
+        *current = PluginManagementSnapshot {
+            busy: false,
+            catalog,
+            publishers,
+            capabilities,
+            preferences,
+            capability_audit,
+            message,
+            error,
+        };
+    }
+    revision.fetch_add(1, Ordering::Release);
 }
 
 fn publisher_snapshots(store: &PluginStore) -> BTreeMap<String, PluginPublisherSnapshot> {
@@ -422,7 +514,6 @@ fn publisher_snapshots(store: &PluginStore) -> BTreeMap<String, PluginPublisherS
 
 #[allow(dead_code)]
 enum Command {
-    Refresh,
     SyncMarketplace,
     Install(String),
     InstallPath(PathBuf),
@@ -543,7 +634,9 @@ fn capability_audit_snapshots(
                 .into_iter()
                 .map(|entry| PluginCapabilityAuditSnapshot {
                     capability: entry.capability,
+                    scope: entry.scope,
                     outcome: entry.outcome,
+                    detail: entry.detail,
                 })
                 .collect::<Vec<_>>();
             if audit.len() > 40 {
@@ -576,7 +669,7 @@ fn set_preference(
     Ok(None)
 }
 
-fn release_allows_capability(descriptor: &CapabilityDescriptor) -> bool {
+pub(crate) fn release_allows_capability(descriptor: &CapabilityDescriptor) -> bool {
     match descriptor.permission.as_str() {
         CLIPBOARD_HISTORY | CLIPBOARD_WRITE | STORAGE_GET | STORAGE_SET | SECRETS_GET
         | SECRETS_SET | SECRETS_DELETE | SECRETS_LIST | CALENDAR_HOLIDAYS | WINDOW_CLOSE
@@ -772,7 +865,7 @@ fn revoke_declared_capability(
         storage.revoke_capability(grant.id, revoked_at)?;
     }
     Ok(format!(
-        "Revoked '{capability}' from {} {}. New launches will not receive it.",
+        "Revoked '{capability}' from {} {}. The change applies immediately; future calls are denied.",
         inspection.name, inspection.version
     ))
 }
@@ -820,6 +913,24 @@ fn remove_plugin(store: &PluginStore, plugin_id: &str) -> Result<Option<String>>
         );
     }
     Ok(Some(operation_message(operation)))
+}
+
+fn sync_marketplaces(store: &PluginStore) -> Result<String> {
+    let local = store.sync_marketplace().context("sync local marketplace")?;
+    let remote = store
+        .sync_remote_marketplace()
+        .context("sync remote marketplace")?;
+    let cache_status = if remote.not_modified {
+        "remote catalog unchanged"
+    } else if remote.fetched {
+        "remote catalog updated"
+    } else {
+        "cached remote catalog"
+    };
+    Ok(format!(
+        "Scanned {} local archive(s); marketplace has {} entries ({cache_status}).",
+        local.packages_scanned, remote.entries
+    ))
 }
 
 fn set_busy(
@@ -1116,6 +1227,62 @@ mod tests {
         let audit = storage.capability_audit("com.example.test").unwrap();
         assert!(audit.iter().any(|entry| entry.outcome == "granted"));
         assert!(audit.iter().any(|entry| entry.outcome == "revoked"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn launch_consent_persists_only_grantable_sensitive_capabilities() {
+        let dir = std::env::temp_dir().join(format!(
+            "steward-plugin-launch-consent-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut catalog = catalog();
+        catalog.installed[0]
+            .inspection
+            .as_mut()
+            .unwrap()
+            .declared_capabilities
+            .push(CapabilityDescriptor::new(EXEC_RUN, "executable=cmd.exe"));
+        let port = PluginManagementPort {
+            state: Arc::new(RwLock::new(PluginManagementSnapshot {
+                catalog,
+                ..PluginManagementSnapshot::default()
+            })),
+            revision: Arc::new(AtomicU64::new(0)),
+            commands: None,
+            data_dir: Some(dir.clone()),
+        };
+
+        let missing = port
+            .missing_launch_capabilities("com.example.test")
+            .unwrap();
+        assert_eq!(missing.len(), 3);
+        assert!(missing
+            .iter()
+            .all(|capability| capability.descriptor.sensitive));
+        assert!(missing
+            .iter()
+            .all(|capability| capability.descriptor.permission != "steward.storage.get"));
+
+        assert_eq!(
+            port.grant_launch_capabilities("com.example.test").unwrap(),
+            2
+        );
+        let remaining = port
+            .missing_launch_capabilities("com.example.test")
+            .unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].descriptor.permission, EXEC_RUN);
+        assert!(!remaining[0].release_allowed);
+        let grants = Storage::open_at(&dir)
+            .unwrap()
+            .active_capability_grants("com.example.test")
+            .unwrap();
+        assert_eq!(grants.len(), 2);
         std::fs::remove_dir_all(dir).ok();
     }
 

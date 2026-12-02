@@ -58,7 +58,7 @@ pub(crate) fn open_launcher_window(
             #[cfg(target_os = "windows")]
             platform::install_launcher_drag(window);
             let activation_services = services.clone();
-            cx.new(|cx| {
+            let view = cx.new(|cx| {
                 let was_active = std::rc::Rc::new(Cell::new(false));
                 let activation_state = was_active.clone();
                 cx.observe_window_activation(window, move |_, window, cx| {
@@ -84,7 +84,11 @@ pub(crate) fn open_launcher_window(
                     .expect("launcher glass theme is valid");
                 view.focus_handle(cx).focus(window, cx);
                 view
-            })
+            });
+            // GPUI Kit dialogs and overlays register as plugins on the base
+            // root. The launcher must host them just like Settings, otherwise
+            // capability consent panics when opening its dialog.
+            cx.new(|cx| KitRoot::new(view, window, cx))
         },
     )
     .expect("open Steward launcher window")

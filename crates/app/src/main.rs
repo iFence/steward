@@ -4,6 +4,7 @@
 
 mod app_icons;
 mod autostart;
+mod capability_ui;
 mod clipboard_history;
 mod config;
 mod developer_diagnostics;
@@ -24,6 +25,7 @@ mod logging;
 mod metrics;
 mod nsh_surface;
 mod platform;
+mod plugin_consent;
 mod plugin_containment;
 mod plugin_execution;
 mod plugin_filesystem;

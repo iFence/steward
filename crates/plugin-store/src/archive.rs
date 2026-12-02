@@ -1,4 +1,4 @@
-use std::io::{Read as _, Seek as _};
+use std::io::{Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
@@ -209,6 +209,80 @@ pub(crate) fn write_distribution(directory: &Path, prepared: &PreparedPackage) -
     std::fs::write(directory.join(PACKAGE_FILE), &prepared.package)
         .with_context(|| format!("write {}", directory.join(PACKAGE_FILE).display()))?;
     Ok(directory.to_path_buf())
+}
+
+pub(crate) fn write_distribution_zip(prepared: &PreparedPackage, output: &Path) -> Result<()> {
+    if output.exists() {
+        anyhow::bail!("distribution archive already exists: {}", output.display());
+    }
+    let parent = output
+        .parent()
+        .with_context(|| format!("distribution archive {} has no parent", output.display()))?;
+    std::fs::create_dir_all(parent)
+        .with_context(|| format!("create distribution directory {}", parent.display()))?;
+    let temporary = parent.join(format!(".distribution-{}.tmp", crate::unique_suffix()));
+    let result = (|| -> Result<()> {
+        let file = std::fs::File::create(&temporary)
+            .with_context(|| format!("create {}", temporary.display()))?;
+        let mut archive = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        archive
+            .add_directory(format!("{}/", prepared.manifest.id), options)
+            .context("write plugin directory to distribution archive")?;
+        archive
+            .start_file(format!("{}/{MANIFEST_FILE}", prepared.manifest.id), options)
+            .context("write plugin.json to distribution archive")?;
+        archive
+            .write_all(
+                &serde_json::to_vec_pretty(&prepared.manifest).context("serialize plugin.json")?,
+            )
+            .context("write plugin.json bytes to distribution archive")?;
+        archive
+            .start_file(format!("{}/{PACKAGE_FILE}", prepared.manifest.id), options)
+            .context("write plugin.nshpkg to distribution archive")?;
+        archive
+            .write_all(&prepared.package)
+            .context("write plugin.nshpkg bytes to distribution archive")?;
+        archive.finish().context("finish distribution archive")?;
+        std::fs::rename(&temporary, output).with_context(|| {
+            format!(
+                "activate distribution archive {} as {}",
+                temporary.display(),
+                output.display()
+            )
+        })
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
+
+pub(crate) fn atomic_copy_new(source: &Path, output: &Path) -> Result<()> {
+    if output.exists() {
+        anyhow::bail!("destination already exists: {}", output.display());
+    }
+    let parent = output
+        .parent()
+        .with_context(|| format!("destination {} has no parent", output.display()))?;
+    std::fs::create_dir_all(parent)
+        .with_context(|| format!("create destination directory {}", parent.display()))?;
+    let temporary = parent.join(format!(".copy-{}.tmp", crate::unique_suffix()));
+    let result = std::fs::copy(source, &temporary)
+        .with_context(|| format!("copy {} to {}", source.display(), temporary.display()))
+        .and_then(|_| {
+            std::fs::rename(&temporary, output).with_context(|| {
+                format!(
+                    "activate copied file {} as {}",
+                    temporary.display(),
+                    output.display()
+                )
+            })
+        });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
 }
 
 pub(crate) fn sha256_file(path: &Path) -> Result<String> {

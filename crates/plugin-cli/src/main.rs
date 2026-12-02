@@ -4,9 +4,11 @@ use std::process::Command;
 use anyhow::{Context as _, Result};
 use steward_plugin_store::{
     create_revocation_list, default_developer_data_dir, package_development_project,
-    request_development_reload, scaffold_plugin, DevelopmentReloadRequest, PluginOperationKind,
-    PluginStore, PluginStoreConfig, PublisherRegistrationRequest, PublisherStatus,
-    QuarantineRequest, QuarantineTarget, ScaffoldOptions,
+    request_development_reload, scaffold_plugin, DevelopmentReloadRequest, PluginDisputeDecision,
+    PluginDisputeStatus, PluginOperationKind, PluginStore, PluginStoreConfig,
+    PublisherApplicationRequest, PublisherApplicationStatus, PublisherCertificateStatus,
+    PublisherRegistrationRequest, PublisherStatus, PublisherSubmissionStatus, QuarantineRequest,
+    QuarantineTarget, ScaffoldOptions,
 };
 
 fn main() {
@@ -27,6 +29,7 @@ fn run() -> Result<()> {
     let developer_plugins_dir = take_path_option(&mut args, "--developer-plugins-dir")?;
     let data_dir_option = take_path_option(&mut args, "--data-dir")?;
     let plugins_dir_override = take_path_option(&mut args, "--plugins-dir")?;
+    let marketplace_url = take_value_option(&mut args, "--marketplace-url")?;
     if developer_mode && (data_dir_option.is_some() || plugins_dir_override.is_some()) {
         anyhow::bail!(
             "developer mode uses --developer-data-dir/--developer-plugins-dir and never targets the installed profile"
@@ -57,9 +60,12 @@ fn run() -> Result<()> {
     } else {
         plugins_dir_override.unwrap_or_else(|| data_dir.join("plugins"))
     };
-    let store = PluginStore::open(
-        PluginStoreConfig::new(data_dir, plugins_dir, roots).with_developer_mode(developer_mode),
-    )?;
+    let mut config =
+        PluginStoreConfig::new(data_dir, plugins_dir, roots).with_developer_mode(developer_mode);
+    if let Some(url) = marketplace_url {
+        config = config.with_remote_marketplace_url(Some(url));
+    }
+    let store = PluginStore::open(config)?;
     match command.as_str() {
         "inspect" => inspect(&store, &args),
         "check" => check(&store, &args),
@@ -539,7 +545,29 @@ fn marketplace(store: &PluginStore, args: &[String]) -> Result<()> {
         "sync" => {
             let json = take_flag(&mut args, "--json");
             let public_admission = take_flag(&mut args, "--public");
+            let remote = take_flag(&mut args, "--remote");
             reject_extra(&args)?;
+            if remote {
+                if public_admission {
+                    anyhow::bail!("--remote cannot be combined with --public");
+                }
+                let report = store.sync_remote_marketplace()?;
+                if json {
+                    print_json(&report)?;
+                } else {
+                    println!(
+                        "Loaded {} marketplace entries from {}{}",
+                        report.entries,
+                        report.source_url,
+                        if report.not_modified {
+                            " (not modified)"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+                return Ok(());
+            }
             let report = if public_admission {
                 store.sync_public_marketplace()?
             } else {
@@ -571,7 +599,7 @@ fn marketplace(store: &PluginStore, args: &[String]) -> Result<()> {
             if json {
                 print_json(&index)?;
             } else if index.entries.is_empty() {
-                println!("Local marketplace is empty.");
+                println!("Marketplace is empty.");
             } else {
                 for entry in index.entries {
                     let policy = entry
@@ -714,6 +742,449 @@ fn publisher(store: &PluginStore, args: &[String]) -> Result<()> {
     let mut args = args.to_vec();
     let action = positional(&mut args, "publisher action")?;
     match action.as_str() {
+        "apply" => {
+            let id = required_option(&mut args, "--id")?;
+            let name = required_option(&mut args, "--name")?;
+            let contact = required_option(&mut args, "--contact")?;
+            let public_key_path = required_option(&mut args, "--public-key")?;
+            let public_key = read_text_file(Path::new(&public_key_path), "publisher public key")?;
+            let recovery = take_flag(&mut args, "--recovery");
+            let mut domains = Vec::new();
+            while let Some(domain) = take_value_option(&mut args, "--domain")? {
+                domains.push(domain);
+            }
+            let mut app_patterns = Vec::new();
+            while let Some(pattern) = take_value_option(&mut args, "--app")? {
+                app_patterns.push(pattern);
+            }
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let mut request = PublisherApplicationRequest::new(
+                id,
+                name,
+                contact,
+                domains,
+                public_key,
+                app_patterns,
+            );
+            if recovery {
+                request = request.recovery();
+            }
+            let application = store.create_publisher_application(request)?;
+            if json {
+                print_json(&application)?;
+            } else {
+                print_publisher_application(&application);
+            }
+        }
+        "verify" => {
+            let application_id = positional(&mut args, "publisher application id")?;
+            let domain = required_option(&mut args, "--domain")?;
+            let txt = required_option(&mut args, "--txt")?;
+            let actor = required_option(&mut args, "--operator")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let application =
+                store.verify_publisher_domain(&application_id, &domain, &txt, &actor)?;
+            if json {
+                print_json(&application)?;
+            } else {
+                print_publisher_application(&application);
+            }
+        }
+        "reject" => {
+            let application_id = positional(&mut args, "publisher application id")?;
+            let actor = required_option(&mut args, "--operator")?;
+            let reason = required_option(&mut args, "--reason")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let application =
+                store.reject_publisher_application(&application_id, &actor, &reason)?;
+            if json {
+                print_json(&application)?;
+            } else {
+                print_publisher_application(&application);
+            }
+        }
+        "issue" => {
+            let application_id = positional(&mut args, "publisher application id")?;
+            let output = positional(&mut args, "certificate output")?;
+            let root_key = required_option(&mut args, "--root-key")?;
+            let days = required_option(&mut args, "--days")?
+                .parse::<u64>()
+                .context("parse --days")?;
+            let actor = required_option(&mut args, "--operator")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let issued = store.issue_publisher_certificate(
+                &application_id,
+                Path::new(&root_key),
+                days,
+                Path::new(&output),
+                &actor,
+            )?;
+            if json {
+                print_json(&issued)?;
+            } else {
+                print_issued_certificate(&issued);
+            }
+        }
+        "renew" => {
+            let publisher_id = positional(&mut args, "publisher id")?;
+            let output = positional(&mut args, "certificate output")?;
+            let root_key = required_option(&mut args, "--root-key")?;
+            let days = required_option(&mut args, "--days")?
+                .parse::<u64>()
+                .context("parse --days")?;
+            let actor = required_option(&mut args, "--operator")?;
+            let reason = required_option(&mut args, "--reason")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let issued = store.renew_publisher_certificate(
+                &publisher_id,
+                Path::new(&root_key),
+                days,
+                Path::new(&output),
+                &actor,
+                &reason,
+            )?;
+            if json {
+                print_json(&issued)?;
+            } else {
+                print_issued_certificate(&issued);
+            }
+        }
+        "revoke-certificate" => {
+            let fingerprint = positional(&mut args, "certificate fingerprint")?;
+            let actor = required_option(&mut args, "--operator")?;
+            let reason = required_option(&mut args, "--reason")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let certificate = store.revoke_publisher_certificate(&fingerprint, &actor, &reason)?;
+            if json {
+                print_json(&certificate)?;
+            } else {
+                print_publisher_certificate(&certificate);
+            }
+        }
+        "applications" => {
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let applications = store.publisher_applications()?;
+            if json {
+                print_json(&applications)?;
+            } else if applications.is_empty() {
+                println!("No publisher applications.");
+            } else {
+                for application in applications {
+                    println!(
+                        "{} [{}] {} / {}",
+                        application.id,
+                        publisher_application_status_name(application.status),
+                        application.publisher_id,
+                        application.key_id
+                    );
+                }
+            }
+        }
+        "application" => {
+            let application_id = positional(&mut args, "publisher application id")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let application = store.publisher_application(&application_id)?;
+            if json {
+                print_json(&application)?;
+            } else {
+                print_publisher_application(&application);
+            }
+        }
+        "submit" => {
+            let source = positional(&mut args, "plugin zip or directory")?;
+            let actor = required_option(&mut args, "--operator")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let submission = store.submit_publisher_package(Path::new(&source), &actor)?;
+            if json {
+                print_json(&submission)?;
+            } else {
+                print_publisher_submission(&submission);
+            }
+        }
+        "submissions" => {
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let submissions = store.publisher_submissions()?;
+            if json {
+                print_json(&submissions)?;
+            } else if submissions.is_empty() {
+                println!("No publisher submissions.");
+            } else {
+                for submission in submissions {
+                    println!(
+                        "{} [{}] {} {} build {}",
+                        submission.id,
+                        publisher_submission_status_name(submission.status),
+                        submission.plugin_id,
+                        submission.version,
+                        submission.build
+                    );
+                }
+            }
+        }
+        "submission" => {
+            let submission_id = positional(&mut args, "publisher submission id")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let submission = store.publisher_submission(&submission_id)?;
+            if json {
+                print_json(&submission)?;
+            } else {
+                print_publisher_submission(&submission);
+            }
+        }
+        "approve-submission" => {
+            let submission_id = positional(&mut args, "publisher submission id")?;
+            let actor = required_option(&mut args, "--operator")?;
+            let reason = required_option(&mut args, "--reason")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let submission = store.approve_publisher_submission(&submission_id, &actor, &reason)?;
+            if json {
+                print_json(&submission)?;
+            } else {
+                print_publisher_submission(&submission);
+            }
+        }
+        "reject-submission" => {
+            let submission_id = positional(&mut args, "publisher submission id")?;
+            let actor = required_option(&mut args, "--operator")?;
+            let reason = required_option(&mut args, "--reason")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let submission = store.reject_publisher_submission(&submission_id, &actor, &reason)?;
+            if json {
+                print_json(&submission)?;
+            } else {
+                print_publisher_submission(&submission);
+            }
+        }
+        "publish-submission" => {
+            let submission_id = positional(&mut args, "publisher submission id")?;
+            let actor = required_option(&mut args, "--operator")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let published = store.publish_publisher_submission(&submission_id, &actor)?;
+            if json {
+                print_json(&published)?;
+            } else {
+                print_publisher_submission(&published.submission);
+                println!(
+                    "Public marketplace sync scanned {} package(s) and indexed {}.",
+                    published.sync.packages_scanned, published.sync.entries
+                );
+            }
+        }
+        "withdraw-submission" => {
+            let submission_id = positional(&mut args, "publisher submission id")?;
+            let actor = required_option(&mut args, "--operator")?;
+            let reason = required_option(&mut args, "--reason")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let submission =
+                store.withdraw_publisher_submission(&submission_id, &actor, &reason)?;
+            if json {
+                print_json(&submission)?;
+            } else {
+                print_publisher_submission(&submission);
+            }
+        }
+        "certificates" => {
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let certificates = store.publisher_certificates()?;
+            if json {
+                print_json(&certificates)?;
+            } else if certificates.is_empty() {
+                println!("No publisher certificates.");
+            } else {
+                for certificate in certificates {
+                    println!(
+                        "{} [{}] {} / {}",
+                        certificate.fingerprint,
+                        publisher_certificate_status_name(certificate.status),
+                        certificate.publisher_id,
+                        certificate.key_id
+                    );
+                }
+            }
+        }
+        "certificate-alerts" => {
+            let days = take_value_option(&mut args, "--days")?
+                .unwrap_or_else(|| "30".into())
+                .parse::<u64>()
+                .context("parse --days")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let alerts = store.publisher_certificate_alerts(days)?;
+            if json {
+                print_json(&alerts)?;
+            } else if alerts.is_empty() {
+                println!("No publisher certificates expire within {days} days.");
+            } else {
+                for alert in alerts {
+                    println!(
+                        "{} [{}] {} - {}{}",
+                        alert.certificate.fingerprint,
+                        alert.certificate.publisher_id,
+                        alert.certificate.key_id,
+                        if alert.expired {
+                            "expired".to_owned()
+                        } else {
+                            format!("{} day(s) remaining", alert.days_remaining)
+                        },
+                        alert
+                            .certificate
+                            .reason
+                            .as_deref()
+                            .map(|reason| format!(": {reason}"))
+                            .unwrap_or_default()
+                    );
+                }
+            }
+        }
+        "claim-plugin" => {
+            let publisher_id = positional(&mut args, "publisher id")?;
+            let plugin_id = positional(&mut args, "plugin id")?;
+            let actor = required_option(&mut args, "--operator")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let ownership = store.claim_plugin_id(&publisher_id, &plugin_id, &actor)?;
+            if json {
+                print_json(&ownership)?;
+            } else {
+                println!(
+                    "{} is owned by {}",
+                    ownership.plugin_id, ownership.publisher_id
+                );
+            }
+        }
+        "transfer-plugin" => {
+            let plugin_id = positional(&mut args, "plugin id")?;
+            let from = required_option(&mut args, "--from")?;
+            let to = required_option(&mut args, "--to")?;
+            let actor = required_option(&mut args, "--operator")?;
+            let reason = required_option(&mut args, "--reason")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let ownership = store.transfer_plugin_id(&plugin_id, &from, &to, &actor, &reason)?;
+            if json {
+                print_json(&ownership)?;
+            } else {
+                println!(
+                    "{} is now owned by {}",
+                    ownership.plugin_id, ownership.publisher_id
+                );
+            }
+        }
+        "ownership" => {
+            let plugin_id = positional(&mut args, "plugin id")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let history = store.plugin_ownership_history(&plugin_id)?;
+            if json {
+                print_json(&history)?;
+            } else if history.is_empty() {
+                println!("Plugin id '{plugin_id}' has no ownership record.");
+            } else {
+                for record in history {
+                    println!(
+                        "{} [{}] {} - {}{}",
+                        record.plugin_id,
+                        plugin_ownership_status_name(record.status),
+                        record.publisher_id,
+                        record.actor,
+                        record
+                            .reason
+                            .as_deref()
+                            .map(|reason| format!(": {reason}"))
+                            .unwrap_or_default()
+                    );
+                }
+            }
+        }
+        "dispute-plugin" => {
+            let plugin_id = positional(&mut args, "plugin id")?;
+            let claimant = required_option(&mut args, "--claimant")?;
+            let actor = required_option(&mut args, "--operator")?;
+            let reason = required_option(&mut args, "--reason")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let dispute = store.open_plugin_dispute(&plugin_id, &claimant, &actor, &reason)?;
+            if json {
+                print_json(&dispute)?;
+            } else {
+                print_plugin_dispute(&dispute);
+            }
+        }
+        "disputes" => {
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let disputes = store.plugin_disputes()?;
+            if json {
+                print_json(&disputes)?;
+            } else if disputes.is_empty() {
+                println!("No plugin ownership disputes.");
+            } else {
+                for dispute in disputes {
+                    println!(
+                        "{} [{}] {} -> {}",
+                        dispute.id,
+                        plugin_dispute_status_name(dispute.status),
+                        dispute.current_publisher_id,
+                        dispute.claimant_publisher_id
+                    );
+                }
+            }
+        }
+        "dispute" => {
+            let dispute_id = positional(&mut args, "plugin dispute id")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let dispute = store.plugin_dispute(&dispute_id)?;
+            if json {
+                print_json(&dispute)?;
+            } else {
+                print_plugin_dispute(&dispute);
+            }
+        }
+        "resolve-dispute" => {
+            let dispute_id = positional(&mut args, "plugin dispute id")?;
+            let decision =
+                parse_plugin_dispute_decision(&required_option(&mut args, "--decision")?)?;
+            let actor = required_option(&mut args, "--operator")?;
+            let reason = required_option(&mut args, "--reason")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let dispute = store.resolve_plugin_dispute(&dispute_id, decision, &actor, &reason)?;
+            if json {
+                print_json(&dispute)?;
+            } else {
+                print_plugin_dispute(&dispute);
+            }
+        }
+        "reject-dispute" => {
+            let dispute_id = positional(&mut args, "plugin dispute id")?;
+            let actor = required_option(&mut args, "--operator")?;
+            let reason = required_option(&mut args, "--reason")?;
+            let json = take_flag(&mut args, "--json");
+            reject_extra(&args)?;
+            let dispute = store.reject_plugin_dispute(&dispute_id, &actor, &reason)?;
+            if json {
+                print_json(&dispute)?;
+            } else {
+                print_plugin_dispute(&dispute);
+            }
+        }
         "register" => {
             let package = positional(&mut args, "signed package")?;
             let id = required_option(&mut args, "--id")?;
@@ -1067,6 +1538,180 @@ fn print_publisher(publisher: &steward_plugin_store::PublisherRecord) {
     }
 }
 
+fn print_publisher_application(application: &steward_plugin_store::PublisherApplicationRecord) {
+    println!(
+        "{} [{}] {}",
+        application.id,
+        publisher_application_status_name(application.status),
+        application.publisher_id
+    );
+    println!("  display name: {}", application.display_name);
+    println!("  contact: {}", application.contact);
+    println!("  release key: {}", application.key_id);
+    println!("  app patterns: {}", application.app_patterns.join(", "));
+    println!("  recovery: {}", application.recovery);
+    println!("  domains:");
+    for domain in &application.domains {
+        println!(
+            "    {} - {}{}",
+            domain.domain,
+            domain.dns_txt,
+            if domain.verified_at.is_some() {
+                " (verified)"
+            } else {
+                ""
+            }
+        );
+    }
+    if let Some(reason) = &application.rejection_reason {
+        println!("  rejection: {reason}");
+    }
+}
+
+fn print_issued_certificate(issued: &steward_plugin_store::IssuedPublisherCertificate) {
+    println!(
+        "Issued certificate {} for {}",
+        issued.certificate.fingerprint, issued.publisher.id
+    );
+    println!("  output: {}", issued.output.display());
+    println!("  release key: {}", issued.certificate.key_id);
+    println!(
+        "  validity: {} through {}",
+        issued.certificate.not_before, issued.certificate.not_after
+    );
+    println!(
+        "  app patterns: {}",
+        issued.certificate.app_patterns.join(", ")
+    );
+}
+
+fn print_publisher_certificate(certificate: &steward_plugin_store::PublisherCertificateRecord) {
+    println!(
+        "{} [{}] {} / {}",
+        certificate.fingerprint,
+        publisher_certificate_status_name(certificate.status),
+        certificate.publisher_id,
+        certificate.key_id
+    );
+    println!(
+        "  validity: {} through {}",
+        certificate.not_before, certificate.not_after
+    );
+    println!("  app patterns: {}", certificate.app_patterns.join(", "));
+    if let Some(reason) = &certificate.reason {
+        println!("  reason: {reason}");
+    }
+}
+
+fn print_publisher_submission(submission: &steward_plugin_store::PublisherSubmissionRecord) {
+    println!(
+        "{} [{}] {} {} build {}",
+        submission.id,
+        publisher_submission_status_name(submission.status),
+        submission.plugin_id,
+        submission.version,
+        submission.build
+    );
+    println!("  publisher: {}", submission.publisher_id);
+    println!("  release key: {}", submission.publisher_key_id);
+    println!("  package sha256: {}", submission.package_sha256);
+    println!("  artifact sha256: {}", submission.artifact_sha256);
+    println!(
+        "  automated admission: {} (policy v{})",
+        if submission.admission.accepted {
+            "accepted"
+        } else {
+            "needs review"
+        },
+        submission.admission.policy_version
+    );
+    for blocker in &submission.automatic_blockers {
+        println!("  blocker: {blocker}");
+    }
+    if let Some(reason) = &submission.decision_reason {
+        println!("  decision: {reason}");
+    }
+    if let Some(operator) = &submission.decision_operator {
+        println!("  operator: {operator}");
+    }
+    if let Some(artifact) = &submission.published_artifact {
+        println!("  marketplace artifact: {artifact}");
+    }
+}
+
+fn print_plugin_dispute(dispute: &steward_plugin_store::PluginOwnershipDisputeRecord) {
+    println!(
+        "{} [{}] {}",
+        dispute.id,
+        plugin_dispute_status_name(dispute.status),
+        dispute.plugin_id
+    );
+    println!("  current owner: {}", dispute.current_publisher_id);
+    println!("  claimant: {}", dispute.claimant_publisher_id);
+    println!("  reason: {}", dispute.reason);
+    if let Some(decision) = dispute.decision {
+        println!("  decision: {decision:?}");
+    }
+    if let Some(reason) = &dispute.resolution_reason {
+        println!("  resolution: {reason}");
+    }
+}
+
+fn publisher_application_status_name(status: PublisherApplicationStatus) -> &'static str {
+    match status {
+        PublisherApplicationStatus::PendingVerification => "pending_verification",
+        PublisherApplicationStatus::ReadyForReview => "ready_for_review",
+        PublisherApplicationStatus::Issued => "issued",
+        PublisherApplicationStatus::Rejected => "rejected",
+    }
+}
+
+fn publisher_submission_status_name(status: PublisherSubmissionStatus) -> &'static str {
+    match status {
+        PublisherSubmissionStatus::AwaitingReview => "awaiting_review",
+        PublisherSubmissionStatus::Quarantined => "quarantined",
+        PublisherSubmissionStatus::Approved => "approved",
+        PublisherSubmissionStatus::Rejected => "rejected",
+        PublisherSubmissionStatus::Published => "published",
+        PublisherSubmissionStatus::Withdrawn => "withdrawn",
+    }
+}
+
+fn publisher_certificate_status_name(status: PublisherCertificateStatus) -> &'static str {
+    match status {
+        PublisherCertificateStatus::Active => "active",
+        PublisherCertificateStatus::Superseded => "superseded",
+        PublisherCertificateStatus::Revoked => "revoked",
+    }
+}
+
+fn plugin_dispute_status_name(status: PluginDisputeStatus) -> &'static str {
+    match status {
+        PluginDisputeStatus::Open => "open",
+        PluginDisputeStatus::Resolved => "resolved",
+        PluginDisputeStatus::Rejected => "rejected",
+    }
+}
+
+fn plugin_ownership_status_name(
+    status: steward_plugin_store::PluginOwnershipStatus,
+) -> &'static str {
+    match status {
+        steward_plugin_store::PluginOwnershipStatus::Active => "active",
+        steward_plugin_store::PluginOwnershipStatus::Transferred => "transferred",
+    }
+}
+
+fn parse_plugin_dispute_decision(value: &str) -> Result<PluginDisputeDecision> {
+    match value {
+        "owner-retained" => Ok(PluginDisputeDecision::OwnerRetained),
+        "transfer" => Ok(PluginDisputeDecision::TransferApproved),
+        _ => {
+            anyhow::bail!("unknown dispute decision '{value}'; expected owner-retained or transfer")
+        }
+    }
+}
+
 fn quarantine_target(
     package_sha256: Option<String>,
     plugin_id: Option<String>,
@@ -1217,6 +1862,10 @@ fn reject_extra(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn read_text_file(path: &Path, label: &str) -> Result<String> {
+    std::fs::read_to_string(path).with_context(|| format!("read {label} {}", path.display()))
+}
+
 fn default_data_dir() -> PathBuf {
     std::env::var_os("STEWARD_DATA_DIR")
         .map(PathBuf::from)
@@ -1260,6 +1909,8 @@ Global options (before the command):
                         Override the isolated developer plugin directory
   --data-dir <path>     Steward data directory
   --plugins-dir <path>  Installed plugin directory
+  --marketplace-url <url>
+                        Override the static remote marketplace catalog URL
   --trust-root <key>    Additional base64 Ed25519 trust root
 
 Commands:
@@ -1279,7 +1930,7 @@ Commands:
   steward-plugin update <zip-or-dir> [--json]
   steward-plugin remove <plugin-id> [--json]
   steward-plugin rollback <plugin-id> [--version <semver>] [--json]
-  steward-plugin marketplace sync [--public] [--json]
+  steward-plugin marketplace sync [--public] [--remote] [--json]
   steward-plugin marketplace list [--json]
   steward-plugin marketplace install <plugin-id> [--json]
   steward-plugin marketplace update <plugin-id> [--json]
@@ -1295,6 +1946,50 @@ Commands:
       --operator <identity> [--json]
   steward-plugin publisher register <signed-package> --id <id> --name <name>
       --contact <value> --domain <domain> --operator <identity> [--json]
+  steward-plugin publisher apply --id <id> --name <name> --contact <value>
+      --public-key <path> --domain <domain> --app <id-or-prefix> [--recovery]
+      [--json]
+  steward-plugin publisher verify <application-id> --domain <domain>
+      --txt <dns-proof> --operator <identity> [--json]
+  steward-plugin publisher reject <application-id> --operator <identity>
+      --reason <text> [--json]
+  steward-plugin publisher issue <application-id> <certificate-output>
+      --root-key <offline-root-key> --days <1-397> --operator <identity>
+      [--json]
+  steward-plugin publisher renew <publisher-id> <certificate-output>
+      --root-key <offline-root-key> --days <1-397> --operator <identity>
+      --reason <text> [--json]
+  steward-plugin publisher revoke-certificate <fingerprint>
+      --operator <identity> --reason <text> [--json]
+  steward-plugin publisher applications [--json]
+  steward-plugin publisher application <application-id> [--json]
+  steward-plugin publisher certificates [--json]
+  steward-plugin publisher certificate-alerts [--days <n>] [--json]
+  steward-plugin publisher submit <zip-or-dir> --operator <identity> [--json]
+  steward-plugin publisher submissions [--json]
+  steward-plugin publisher submission <submission-id> [--json]
+  steward-plugin publisher approve-submission <submission-id>
+      --operator <identity> --reason <text> [--json]
+  steward-plugin publisher reject-submission <submission-id>
+      --operator <identity> --reason <text> [--json]
+  steward-plugin publisher publish-submission <submission-id>
+      --operator <identity> [--json]
+  steward-plugin publisher withdraw-submission <submission-id>
+      --operator <identity> --reason <text> [--json]
+  steward-plugin publisher claim-plugin <publisher-id> <plugin-id>
+      --operator <identity> [--json]
+  steward-plugin publisher transfer-plugin <plugin-id> --from <publisher-id>
+      --to <publisher-id> --operator <identity> --reason <text> [--json]
+  steward-plugin publisher ownership <plugin-id> [--json]
+  steward-plugin publisher dispute-plugin <plugin-id> --claimant <publisher-id>
+      --operator <identity> --reason <text> [--json]
+  steward-plugin publisher disputes [--json]
+  steward-plugin publisher dispute <dispute-id> [--json]
+  steward-plugin publisher resolve-dispute <dispute-id>
+      --decision owner-retained|transfer --operator <identity>
+      --reason <text> [--json]
+  steward-plugin publisher reject-dispute <dispute-id>
+      --operator <identity> --reason <text> [--json]
   steward-plugin publisher rotate <publisher-id> --package <signed-package>
       --operator <identity> --reason <text> [--recovery] [--json]
   steward-plugin publisher revoke-key <publisher-id> --key-id <id>
@@ -1312,6 +2007,8 @@ Commands:
 
 Local marketplace packages are placed in
 <data-dir>/marketplace/packages/*.zip and indexed with `marketplace sync`.
+Use `marketplace sync --remote` to refresh the configured static marketplace
+catalog. `--marketplace-url <url>` overrides the catalog URL.
 Use `marketplace sync --public` to apply the stricter public-admission policy.
 Public synchronization requires a registered, active publisher key. Publisher
 operations are recorded in a tamper-evident operator audit chain.

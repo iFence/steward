@@ -383,6 +383,20 @@ hashes, version/build, and publisher key ID, but package trust is always checked
 again when it is installed. Root-signed NSH revocation lists can be applied to
 the same persistent trust store used by plugin launch.
 
+The marketplace client also supports a static remote `catalog.json`. It caches
+the last valid catalog and HTTP validators, downloads only the selected
+versioned archive, verifies the catalog SHA-256 and size, then performs the same
+NSH trust and policy verification as a local install. Local and remote entries
+are merged without changing launch-time verification.
+
+Capability consent uses the same publisher/version-scoped grant store as launch
+authorization. Settings renders declarations by data, files, network, process,
+and system scope, and requires first-use consent for sensitive capabilities
+instead of treating a declaration as a grant. New capabilities introduced by an
+update remain denied until explicitly approved. Open plugin processes re-check
+exact grants before sensitive host calls, so approval or revocation takes effect
+without silently widening the permissions of the current session.
+
 PC-5/PDX-4 adds a versioned public-admission review over the same inspection
 result. It requires a trusted publisher, compatible host API, successful release
 policy, and named capability declarations with no manual-review warnings.

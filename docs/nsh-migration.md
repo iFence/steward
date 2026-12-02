@@ -413,6 +413,21 @@ Completed acceptance:
   unified `LauncherItem`/`ActionId` model; hotkeys and settings have
   duplicate/conflict-aware registries; SQLite has explicit schema v2 migration;
   capability grants, revocation, and audit records are persisted.
+- P0-2 capability consent follow-up (2026-11-28): Settings renders localized,
+  grouped capability scopes with Allow/Revoke and recent-denied inspection;
+  first launch waits for sensitive-capability consent; update-added grants stay
+  denied until approved; and open plugin processes re-check active grants for
+  host calls, filesystem, network, process, and URL operations. Clean-VM
+  interaction evidence remains part of P0-4.
+- P0-3 publisher-onboarding follow-up (2026-11-28): `steward-plugin` now
+  supports publisher applications, per-domain DNS TXT challenges, offline-root
+  certificate issuance and renewal, release-key recovery, certificate
+  revocation, plugin-ID claims and transfers, current-owner enforcement,
+  automated submission quarantine, manual publication review, publication and
+  withdrawal, ownership disputes, and certificate-expiry alerts. The control
+  plane verifies that the offline root matches a configured trust root and
+  keeps the root key outside Steward state. Hosted self-service and evidence
+  portals remain future work.
 - NSH 0.5.1 compatibility was restored for all official plugin sources by
   replacing removed `nsh/clipboard`, `nsh/storage`, and `nsh/host` imports with
   Steward host calls for clipboard write and plugin-private storage.

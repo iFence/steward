@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result};
 use semver::Version;
 use serde::{Deserialize, Serialize};
+use steward_plugin_contract::CapabilityDescriptor;
 
 use crate::admission::{self, PUBLIC_ADMISSION_POLICY_VERSION};
 use crate::archive::sha256_file;
 use crate::operations;
+use crate::remote_marketplace;
 use crate::PackageInspection;
 use crate::{
     atomic_write, safe_relative_path, unix_seconds, PluginStore, MARKETPLACE_SCHEMA_VERSION,
@@ -26,6 +28,36 @@ pub struct MarketplaceEntry {
     pub icon: Option<String>,
     #[serde(default)]
     pub command_count: usize,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub categories: Vec<String>,
+    #[serde(default)]
+    pub min_host_version: Option<String>,
+    #[serde(default)]
+    pub source: MarketplaceSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub homepage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changelog_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    #[serde(default)]
+    pub artifact_size: u64,
+    #[serde(default)]
+    pub capabilities: Vec<CapabilityDescriptor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    #[serde(default)]
+    pub revoked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_reason: Option<String>,
     pub artifact: String,
     pub artifact_sha256: String,
     pub package_sha256: String,
@@ -37,6 +69,14 @@ pub struct MarketplaceEntry {
     pub admission_policy_version: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admission: Option<admission::AdmissionReview>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum MarketplaceSource {
+    #[default]
+    Local,
+    Remote,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -51,6 +91,8 @@ pub struct MarketplacePublisher {
 pub struct MarketplaceIndex {
     pub schema_version: u16,
     pub generated_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_source: Option<String>,
     pub publishers: Vec<MarketplacePublisher>,
     pub entries: Vec<MarketplaceEntry>,
 }
@@ -60,6 +102,7 @@ impl Default for MarketplaceIndex {
         Self {
             schema_version: MARKETPLACE_SCHEMA_VERSION,
             generated_at: 0,
+            remote_source: None,
             publishers: Vec::new(),
             entries: Vec::new(),
         }
@@ -109,6 +152,8 @@ pub(crate) fn read_index(root: &Path) -> Result<MarketplaceIndex> {
 }
 
 pub(crate) fn sync(store: &PluginStore, public_admission: bool) -> Result<MarketplaceSyncReport> {
+    let previous = read_index(store.marketplace_dir())?;
+    let remote_source = previous.remote_source.clone();
     let packages_dir = store.marketplace_dir().join("packages");
     std::fs::create_dir_all(&packages_dir)
         .with_context(|| format!("create {}", packages_dir.display()))?;
@@ -168,11 +213,18 @@ pub(crate) fn sync(store: &PluginStore, public_admission: bool) -> Result<Market
                 continue;
             }
             let publisher_key_id = inspection.publisher_key_id.as_deref().unwrap_or_default();
-            if operations::authorized_publisher(store, publisher_key_id)?.is_none() {
+            if operations::authorized_publisher_for_plugin(
+                store,
+                publisher_key_id,
+                &inspection.app_id,
+            )?
+            .is_none()
+            {
                 errors.push(format!(
-                    "{}: public marketplace publisher key '{}' is not registered and active",
+                    "{}: public marketplace publisher key '{}' is not registered and active, or is not authorized for plugin '{}'",
                     path.display(),
-                    publisher_key_id
+                    publisher_key_id,
+                    inspection.app_id
                 ));
                 continue;
             }
@@ -197,8 +249,12 @@ pub(crate) fn sync(store: &PluginStore, public_admission: bool) -> Result<Market
             .replace('\\', "/");
         let publisher_key_id = inspection.publisher_key_id.clone().unwrap_or_default();
         let publisher_id = if public_admission {
-            operations::authorized_publisher(store, &publisher_key_id)?
-                .map(|publisher| publisher.id)
+            operations::authorized_publisher_for_plugin(
+                store,
+                &publisher_key_id,
+                &inspection.app_id,
+            )?
+            .map(|publisher| publisher.id)
         } else {
             None
         };
@@ -210,6 +266,23 @@ pub(crate) fn sync(store: &PluginStore, public_admission: bool) -> Result<Market
             build: inspection.build,
             icon: inspection.manifest.icon.clone(),
             command_count: inspection.manifest.commands.len(),
+            description: String::new(),
+            categories: Vec::new(),
+            min_host_version: inspection.manifest.min_host_version.clone(),
+            source: MarketplaceSource::Local,
+            download_url: None,
+            source_url: None,
+            homepage: None,
+            changelog_url: None,
+            license: None,
+            artifact_size: std::fs::metadata(&path)
+                .map(|metadata| metadata.len())
+                .unwrap_or_default(),
+            capabilities: inspection.declared_capabilities.clone(),
+            published_at: None,
+            channel: None,
+            revoked: false,
+            revoked_reason: None,
             artifact: display,
             artifact_sha256: sha256_file(&path)?,
             package_sha256: inspection.package_sha256.clone(),
@@ -265,10 +338,28 @@ pub(crate) fn sync(store: &PluginStore, public_admission: bool) -> Result<Market
         }
     }
 
-    let mut entries = candidates
+    let local_entries = candidates
         .into_values()
         .map(|(entry, _)| entry)
         .collect::<Vec<_>>();
+    let mut merged = BTreeMap::new();
+    for entry in previous
+        .entries
+        .into_iter()
+        .filter(|entry| entry.source == MarketplaceSource::Remote)
+    {
+        merged.insert(
+            (entry.id.clone(), entry.version.clone(), entry.build),
+            entry,
+        );
+    }
+    for entry in local_entries {
+        merged.insert(
+            (entry.id.clone(), entry.version.clone(), entry.build),
+            entry,
+        );
+    }
+    let mut entries = merged.into_values().collect::<Vec<_>>();
     entries.sort_by(|left, right| {
         left.name
             .cmp(&right.name)
@@ -278,6 +369,7 @@ pub(crate) fn sync(store: &PluginStore, public_admission: bool) -> Result<Market
     let index = MarketplaceIndex {
         schema_version: MARKETPLACE_SCHEMA_VERSION,
         generated_at: unix_seconds(),
+        remote_source,
         publishers: publishers
             .into_iter()
             .map(|key_id| MarketplacePublisher {
@@ -316,22 +408,42 @@ pub(crate) fn resolve(store: &PluginStore, plugin_id: &str) -> Result<(PathBuf, 
         })
         .cloned()
         .with_context(|| format!("plugin '{plugin_id}' is not in the local marketplace"))?;
+    if entry.revoked {
+        anyhow::bail!(
+            "plugin '{}' is no longer available: {}",
+            entry.id,
+            entry
+                .revoked_reason
+                .as_deref()
+                .unwrap_or("removed from the marketplace")
+        );
+    }
     let artifact = store.marketplace_dir().join(&entry.artifact);
     if !artifact.is_file() {
-        anyhow::bail!("marketplace artifact is missing: {}", artifact.display());
+        if entry.source == MarketplaceSource::Remote {
+            remote_marketplace::download_entry(store, &entry)?;
+        } else {
+            anyhow::bail!("marketplace artifact is missing: {}", artifact.display());
+        }
     }
     if sha256_file(&artifact)? != entry.artifact_sha256 {
-        anyhow::bail!(
-            "marketplace artifact hash does not match its index entry: {}",
-            artifact.display()
-        );
+        if entry.source == MarketplaceSource::Remote {
+            remote_marketplace::download_entry(store, &entry)?;
+        }
+        if sha256_file(&artifact)? != entry.artifact_sha256 {
+            anyhow::bail!(
+                "marketplace artifact hash does not match its index entry: {}",
+                artifact.display()
+            );
+        }
     }
     if entry.admission_policy_version.is_some() {
         let inspection = store.inspect(&artifact)?;
         let key_id = inspection.publisher_key_id.as_deref().unwrap_or_default();
-        if operations::authorized_publisher(store, key_id)?.is_none() {
+        if operations::authorized_publisher_for_plugin(store, key_id, &entry.id)?.is_none() {
             anyhow::bail!(
-                "public marketplace publisher key '{key_id}' is not registered and active"
+                "public marketplace publisher key '{key_id}' is not registered and active, or is not authorized for plugin '{}'",
+                entry.id
             );
         }
         if let Some(quarantine) = operations::package_quarantined(store, &inspection)? {

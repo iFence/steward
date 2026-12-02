@@ -11,6 +11,7 @@ mod doctor;
 mod marketplace;
 mod operations;
 mod package;
+mod remote_marketplace;
 mod revocation;
 mod scaffold;
 mod store;
@@ -33,14 +34,21 @@ pub use developer::{
 };
 pub use doctor::{DoctorCheck, DoctorReport, DoctorStage};
 pub use marketplace::{
-    MarketplaceEntry, MarketplaceIndex, MarketplacePublisher, MarketplaceSyncReport,
+    MarketplaceEntry, MarketplaceIndex, MarketplacePublisher, MarketplaceSource,
+    MarketplaceSyncReport,
 };
 pub use operations::{
-    OperatorAuditRecord, PublisherKeyRecord, PublisherKeyStatus, PublisherRecord,
-    PublisherRegistrationRequest, PublisherStatus, QuarantineRecord, QuarantineRequest,
-    QuarantineRevocation, QuarantineStatus, QuarantineTarget, OPERATIONS_SCHEMA_VERSION,
+    IssuedPublisherCertificate, OperatorAuditRecord, PluginDisputeDecision, PluginDisputeStatus,
+    PluginOwnershipDisputeRecord, PluginOwnershipRecord, PluginOwnershipStatus,
+    PublishedPublisherSubmission, PublisherApplicationRecord, PublisherApplicationRequest,
+    PublisherApplicationStatus, PublisherCertificateAlert, PublisherCertificateRecord,
+    PublisherCertificateStatus, PublisherDomainChallenge, PublisherKeyRecord, PublisherKeyStatus,
+    PublisherRecord, PublisherRegistrationRequest, PublisherStatus, PublisherSubmissionRecord,
+    PublisherSubmissionStatus, QuarantineRecord, QuarantineRequest, QuarantineRevocation,
+    QuarantineStatus, QuarantineTarget, OPERATIONS_SCHEMA_VERSION,
 };
 pub use package::{PackageInspection, PackagePolicyReport};
+pub use remote_marketplace::RemoteMarketplaceSyncReport;
 pub use revocation::{
     create_revocation_list, read_revocation_list, AppliedRevocations, CreatedRevocationList,
 };
@@ -52,6 +60,8 @@ pub const MAX_ARCHIVE_ENTRY_COUNT: usize = 64;
 pub const MAX_PACKAGE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_UNPACKED_BYTES: u64 = 96 * 1024 * 1024;
 pub const MAX_HISTORY_VERSIONS: usize = 5;
+pub const DEFAULT_REMOTE_MARKETPLACE_URL: &str =
+    "https://ifence.github.io/awesome-steward-plugins/catalog.json";
 
 #[derive(Debug, Clone)]
 pub struct PluginStoreConfig {
@@ -59,6 +69,7 @@ pub struct PluginStoreConfig {
     pub plugins_root: PathBuf,
     pub trust_roots: Vec<String>,
     pub developer_mode: bool,
+    pub remote_marketplace_url: Option<String>,
 }
 
 impl PluginStoreConfig {
@@ -72,11 +83,22 @@ impl PluginStoreConfig {
             plugins_root: plugins_root.into(),
             trust_roots,
             developer_mode: false,
+            remote_marketplace_url: Some(
+                std::env::var("STEWARD_REMOTE_MARKETPLACE_URL")
+                    .ok()
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or_else(|| DEFAULT_REMOTE_MARKETPLACE_URL.into()),
+            ),
         }
     }
 
     pub fn with_developer_mode(mut self, enabled: bool) -> Self {
         self.developer_mode = enabled;
+        self
+    }
+
+    pub fn with_remote_marketplace_url(mut self, url: Option<String>) -> Self {
+        self.remote_marketplace_url = url;
         self
     }
 }
@@ -192,6 +214,10 @@ impl PluginStore {
         self.config.developer_mode
     }
 
+    pub fn remote_marketplace_url(&self) -> Option<&str> {
+        self.config.remote_marketplace_url.as_deref()
+    }
+
     pub fn inspect(&self, path: &Path) -> Result<PackageInspection> {
         let prepared = archive::prepare_source(path)?;
         self.inspect_prepared(&prepared)
@@ -287,6 +313,10 @@ impl PluginStore {
         marketplace::sync(self, true)
     }
 
+    pub fn sync_remote_marketplace(&self) -> Result<RemoteMarketplaceSyncReport> {
+        remote_marketplace::sync(self)
+    }
+
     pub fn install_from_marketplace(&self, plugin_id: &str) -> Result<PluginOperation> {
         let (artifact, entry) = marketplace::resolve(self, plugin_id)?;
         let operation = self.install(&artifact)?;
@@ -338,6 +368,217 @@ impl PluginStore {
         actor: &str,
     ) -> Result<PublisherRecord> {
         operations::register_publisher(self, request, signed_package, actor)
+    }
+
+    pub fn create_publisher_application(
+        &self,
+        request: PublisherApplicationRequest,
+    ) -> Result<PublisherApplicationRecord> {
+        operations::create_publisher_application(self, request)
+    }
+
+    pub fn verify_publisher_domain(
+        &self,
+        application_id: &str,
+        domain: &str,
+        dns_txt: &str,
+        actor: &str,
+    ) -> Result<PublisherApplicationRecord> {
+        operations::verify_publisher_domain(self, application_id, domain, dns_txt, actor)
+    }
+
+    pub fn reject_publisher_application(
+        &self,
+        application_id: &str,
+        actor: &str,
+        reason: &str,
+    ) -> Result<PublisherApplicationRecord> {
+        operations::reject_publisher_application(self, application_id, actor, reason)
+    }
+
+    pub fn issue_publisher_certificate(
+        &self,
+        application_id: &str,
+        root_key_path: &Path,
+        days: u64,
+        output: &Path,
+        actor: &str,
+    ) -> Result<IssuedPublisherCertificate> {
+        operations::issue_publisher_certificate(
+            self,
+            application_id,
+            root_key_path,
+            days,
+            output,
+            actor,
+        )
+    }
+
+    pub fn renew_publisher_certificate(
+        &self,
+        publisher_id: &str,
+        root_key_path: &Path,
+        days: u64,
+        output: &Path,
+        actor: &str,
+        reason: &str,
+    ) -> Result<IssuedPublisherCertificate> {
+        operations::renew_publisher_certificate(
+            self,
+            publisher_id,
+            root_key_path,
+            days,
+            output,
+            actor,
+            reason,
+        )
+    }
+
+    pub fn revoke_publisher_certificate(
+        &self,
+        fingerprint: &str,
+        actor: &str,
+        reason: &str,
+    ) -> Result<PublisherCertificateRecord> {
+        operations::revoke_publisher_certificate(self, fingerprint, actor, reason)
+    }
+
+    pub fn publisher_applications(&self) -> Result<Vec<PublisherApplicationRecord>> {
+        operations::publisher_applications(self)
+    }
+
+    pub fn publisher_application(
+        &self,
+        application_id: &str,
+    ) -> Result<PublisherApplicationRecord> {
+        operations::publisher_application(self, application_id)
+    }
+
+    pub fn publisher_certificates(&self) -> Result<Vec<PublisherCertificateRecord>> {
+        operations::publisher_certificates(self)
+    }
+
+    pub fn publisher_certificate_alerts(
+        &self,
+        warning_days: u64,
+    ) -> Result<Vec<PublisherCertificateAlert>> {
+        operations::publisher_certificate_alerts(self, warning_days)
+    }
+
+    pub fn submit_publisher_package(
+        &self,
+        source: &Path,
+        actor: &str,
+    ) -> Result<PublisherSubmissionRecord> {
+        operations::submit_publisher_package(self, source, actor)
+    }
+
+    pub fn publisher_submissions(&self) -> Result<Vec<PublisherSubmissionRecord>> {
+        operations::publisher_submissions(self)
+    }
+
+    pub fn publisher_submission(&self, submission_id: &str) -> Result<PublisherSubmissionRecord> {
+        operations::publisher_submission(self, submission_id)
+    }
+
+    pub fn approve_publisher_submission(
+        &self,
+        submission_id: &str,
+        actor: &str,
+        reason: &str,
+    ) -> Result<PublisherSubmissionRecord> {
+        operations::approve_publisher_submission(self, submission_id, actor, reason)
+    }
+
+    pub fn reject_publisher_submission(
+        &self,
+        submission_id: &str,
+        actor: &str,
+        reason: &str,
+    ) -> Result<PublisherSubmissionRecord> {
+        operations::reject_publisher_submission(self, submission_id, actor, reason)
+    }
+
+    pub fn publish_publisher_submission(
+        &self,
+        submission_id: &str,
+        actor: &str,
+    ) -> Result<PublishedPublisherSubmission> {
+        operations::publish_publisher_submission(self, submission_id, actor)
+    }
+
+    pub fn withdraw_publisher_submission(
+        &self,
+        submission_id: &str,
+        actor: &str,
+        reason: &str,
+    ) -> Result<PublisherSubmissionRecord> {
+        operations::withdraw_publisher_submission(self, submission_id, actor, reason)
+    }
+
+    pub fn plugin_owner(&self, plugin_id: &str) -> Result<Option<PluginOwnershipRecord>> {
+        operations::plugin_owner(self, plugin_id)
+    }
+
+    pub fn plugin_ownership_history(&self, plugin_id: &str) -> Result<Vec<PluginOwnershipRecord>> {
+        operations::plugin_ownership_history(self, plugin_id)
+    }
+
+    pub fn claim_plugin_id(
+        &self,
+        publisher_id: &str,
+        plugin_id: &str,
+        actor: &str,
+    ) -> Result<PluginOwnershipRecord> {
+        operations::claim_plugin_id(self, publisher_id, plugin_id, actor)
+    }
+
+    pub fn transfer_plugin_id(
+        &self,
+        plugin_id: &str,
+        from_publisher: &str,
+        to_publisher: &str,
+        actor: &str,
+        reason: &str,
+    ) -> Result<PluginOwnershipRecord> {
+        operations::transfer_plugin_id(self, plugin_id, from_publisher, to_publisher, actor, reason)
+    }
+
+    pub fn open_plugin_dispute(
+        &self,
+        plugin_id: &str,
+        claimant_publisher_id: &str,
+        actor: &str,
+        reason: &str,
+    ) -> Result<PluginOwnershipDisputeRecord> {
+        operations::open_plugin_dispute(self, plugin_id, claimant_publisher_id, actor, reason)
+    }
+
+    pub fn plugin_disputes(&self) -> Result<Vec<PluginOwnershipDisputeRecord>> {
+        operations::plugin_disputes(self)
+    }
+
+    pub fn plugin_dispute(&self, dispute_id: &str) -> Result<PluginOwnershipDisputeRecord> {
+        operations::plugin_dispute(self, dispute_id)
+    }
+
+    pub fn resolve_plugin_dispute(
+        &self,
+        dispute_id: &str,
+        decision: PluginDisputeDecision,
+        actor: &str,
+        reason: &str,
+    ) -> Result<PluginOwnershipDisputeRecord> {
+        operations::resolve_plugin_dispute(self, dispute_id, decision, actor, reason)
+    }
+
+    pub fn reject_plugin_dispute(
+        &self,
+        dispute_id: &str,
+        actor: &str,
+        reason: &str,
+    ) -> Result<PluginOwnershipDisputeRecord> {
+        operations::reject_plugin_dispute(self, dispute_id, actor, reason)
     }
 
     pub fn rotate_publisher_key(

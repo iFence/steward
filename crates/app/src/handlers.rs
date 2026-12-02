@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::AsyncApp;
+use gpui::{App, AsyncApp};
 use steward_plugin_contract::{LaunchRequest, PluginNotice};
 use tracing::{error, warn};
 
@@ -750,7 +750,6 @@ fn activate(cx: &mut AsyncApp, state: &Rc<RefCell<AppState>>, action: RowAction)
             input,
             presentation,
         } => {
-            let activation_started = std::time::Instant::now();
             let (locale, accent) = {
                 let state = state.borrow();
                 (state.services.locale(), state.services.accent())
@@ -765,57 +764,81 @@ fn activate(cx: &mut AsyncApp, state: &Rc<RefCell<AppState>>, action: RowAction)
                 dark: true,
                 presentation,
             };
-            let focused = cx.update(|cx| crate::plugin_window::focus_and_send(cx, state, &request));
-            if focused {
-                crate::metrics::duration(
-                    "plugin_focus",
-                    activation_started.elapsed(),
-                    serde_json::json!({ "plugin_id": request.plugin_id }),
-                );
-                return;
-            }
-            let retry_after = state
-                .borrow_mut()
-                .plugin_windows
-                .retry_after(&request.plugin_id, std::time::Instant::now());
-            if let Some(retry_after) = retry_after {
-                crate::metrics::value(
-                    "plugin_launch_backoff",
-                    retry_after.as_millis() as u64,
-                    serde_json::json!({
-                        "plugin_id": request.plugin_id.clone(),
-                        "command": request.command.clone(),
-                    }),
-                );
-                report_launch_failure(
-                    state,
-                    &request,
-                    steward_plugin_contract::PluginErrorCode::RuntimeError,
-                    &format!(
-                        "restart backoff active; retry in {} ms",
-                        retry_after.as_millis()
-                    ),
-                );
-                return;
-            }
-            // Keep the RefCell guard out of the `if let` scrutinee. A guard
-            // created there lives through the error arm, so reporting the
-            // failure would borrow the same state again and panic.
-            let launch_result = state
-                .borrow_mut()
-                .search
-                .borrow_mut()
-                .start_launch(request.clone());
-            if let Err(error) = launch_result {
-                record_failed_launch(state, &request.plugin_id, error.code());
-                state
-                    .borrow()
-                    .services
-                    .developer_diagnostics()
-                    .record_failure(&request.plugin_id, None, error.code(), &error.to_string());
-                report_launch_failure(state, &request, error.code(), &error.to_string());
+            match cx
+                .update(|cx| crate::plugin_consent::request_consent_if_needed(cx, state, &request))
+            {
+                Ok(true) => {}
+                Ok(false) => {
+                    cx.update(|cx| start_plugin_launch(cx, state, request));
+                }
+                Err(error) => {
+                    report_launch_failure(
+                        state,
+                        &request,
+                        steward_plugin_contract::PluginErrorCode::RuntimeError,
+                        &format!("prepare plugin permissions: {error:#}"),
+                    );
+                }
             }
         }
+    }
+}
+
+pub(crate) fn start_plugin_launch(
+    cx: &mut App,
+    state: &Rc<RefCell<AppState>>,
+    request: LaunchRequest,
+) {
+    let activation_started = std::time::Instant::now();
+    let focused = crate::plugin_window::focus_and_send(cx, state, &request);
+    if focused {
+        crate::metrics::duration(
+            "plugin_focus",
+            activation_started.elapsed(),
+            serde_json::json!({ "plugin_id": request.plugin_id }),
+        );
+        return;
+    }
+    let retry_after = state
+        .borrow_mut()
+        .plugin_windows
+        .retry_after(&request.plugin_id, std::time::Instant::now());
+    if let Some(retry_after) = retry_after {
+        crate::metrics::value(
+            "plugin_launch_backoff",
+            retry_after.as_millis() as u64,
+            serde_json::json!({
+                "plugin_id": request.plugin_id.clone(),
+                "command": request.command.clone(),
+            }),
+        );
+        report_launch_failure(
+            state,
+            &request,
+            steward_plugin_contract::PluginErrorCode::RuntimeError,
+            &format!(
+                "restart backoff active; retry in {} ms",
+                retry_after.as_millis()
+            ),
+        );
+        return;
+    }
+    // Keep the RefCell guard out of the `if let` scrutinee. A guard created
+    // there lives through the error arm, so reporting the failure would
+    // borrow the same state again and panic.
+    let launch_result = state
+        .borrow_mut()
+        .search
+        .borrow_mut()
+        .start_launch(request.clone());
+    if let Err(error) = launch_result {
+        record_failed_launch(state, &request.plugin_id, error.code());
+        state
+            .borrow()
+            .services
+            .developer_diagnostics()
+            .record_failure(&request.plugin_id, None, error.code(), &error.to_string());
+        report_launch_failure(state, &request, error.code(), &error.to_string());
     }
 }
 

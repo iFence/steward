@@ -1,13 +1,16 @@
 use std::collections::BTreeSet;
-use std::io::Write as _;
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
 use nsh_package::{build as build_package, certify, Contents, SecretKey};
+use sha2::{Digest as _, Sha256};
 use steward_plugin_contract::HOST_API_VERSION;
 use steward_plugin_store::{
     create_revocation_list, scaffold_plugin, PluginOperationKind, PluginStore, PluginStoreConfig,
-    PublisherKeyStatus, PublisherRegistrationRequest, PublisherStatus, QuarantineRequest,
-    QuarantineStatus, QuarantineTarget, ScaffoldOptions,
+    PublisherApplicationRequest, PublisherApplicationStatus, PublisherCertificateStatus,
+    PublisherKeyStatus, PublisherRegistrationRequest, PublisherStatus, PublisherSubmissionStatus,
+    QuarantineRequest, QuarantineStatus, QuarantineTarget, ScaffoldOptions,
 };
 
 struct Signer {
@@ -221,6 +224,41 @@ fn temp_root(name: &str) -> PathBuf {
     ));
     std::fs::create_dir_all(&path).unwrap();
     path
+}
+
+fn read_http_request(stream: &mut std::net::TcpStream) -> String {
+    let mut reader = BufReader::new(stream);
+    let mut request = String::new();
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        if line == "\r\n" || line.is_empty() {
+            break;
+        }
+        request.push_str(&line);
+    }
+    request
+}
+
+fn write_http_response(
+    stream: &mut std::net::TcpStream,
+    status: &str,
+    content_type: &str,
+    etag: Option<&str>,
+    body: &[u8],
+) {
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        body.len()
+    )
+    .unwrap();
+    if let Some(etag) = etag {
+        write!(stream, "ETag: {etag}\r\n").unwrap();
+    }
+    write!(stream, "\r\n").unwrap();
+    stream.write_all(body).unwrap();
+    stream.flush().unwrap();
 }
 
 fn register_signer(
@@ -622,6 +660,128 @@ fn marketplace_indexes_and_installs_verified_local_archives() {
 
     let installed = store.install_from_marketplace("com.example.test").unwrap();
     assert_eq!(installed.version, "2.0.0");
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn remote_marketplace_downloads_and_reverifies_a_signed_archive() {
+    let root = temp_root("marketplace-remote");
+    let signer = Signer::new();
+    let local_signer = Signer::with_identity("com.example.local", "com.example.*");
+    let zip = signer.zip(&root, "3.0.0", 3);
+    let archive = std::fs::read(&zip).unwrap();
+    let artifact_sha256 = format!("{:x}", Sha256::digest(&archive));
+    let package_sha256 = PluginStore::open(PluginStoreConfig::new(
+        root.join("inspection-data"),
+        root.join("inspection-data").join("plugins"),
+        vec![signer.root_base64.clone()],
+    ))
+    .unwrap()
+    .inspect(&zip)
+    .unwrap()
+    .package_sha256;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let catalog = serde_json::to_vec(&serde_json::json!({
+        "schemaVersion": 1,
+        "generatedAt": "2026-11-28T00:00:00Z",
+        "channel": "stable",
+        "entries": [{
+            "id": "com.example.test",
+            "name": "Test Plugin",
+            "author": "Test Author",
+            "version": "3.0.0",
+            "build": 3,
+            "description": "A remotely distributed test plugin.",
+            "categories": ["developer"],
+            "minHostVersion": "1.1.0",
+            "artifactUrl": format!("http://{address}/plugin.zip"),
+            "artifactSha256": artifact_sha256,
+            "artifactSize": archive.len(),
+            "packageSha256": package_sha256,
+            "publisherKeyId": signer.release.public().id(),
+            "capabilities": [],
+            "channel": "stable",
+            "publishedAt": "2026-11-28T00:00:00Z",
+            "revoked": false
+        }]
+    }))
+    .unwrap();
+    let server_catalog = catalog.clone();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        assert!(read_http_request(&mut stream).starts_with("GET /catalog.json "));
+        write_http_response(
+            &mut stream,
+            "200 OK",
+            "application/json",
+            Some("\"catalog-v1\""),
+            &server_catalog,
+        );
+
+        let (mut stream, _) = listener.accept().unwrap();
+        assert!(read_http_request(&mut stream).starts_with("GET /plugin.zip "));
+        write_http_response(&mut stream, "200 OK", "application/zip", None, &archive);
+
+        let (mut stream, _) = listener.accept().unwrap();
+        let request = read_http_request(&mut stream);
+        assert!(request.starts_with("GET /catalog.json "));
+        assert!(request
+            .to_ascii_lowercase()
+            .contains("if-none-match: \"catalog-v1\""));
+        write_http_response(
+            &mut stream,
+            "304 Not Modified",
+            "application/json",
+            None,
+            &[],
+        );
+    });
+    let data_dir = root.join("data");
+    let store = PluginStore::open(
+        PluginStoreConfig::new(
+            data_dir.clone(),
+            data_dir.join("plugins"),
+            vec![signer.root_base64.clone(), local_signer.root_base64.clone()],
+        )
+        .with_remote_marketplace_url(Some(format!("http://{address}/catalog.json"))),
+    )
+    .unwrap();
+
+    let synced = store.sync_remote_marketplace().unwrap();
+    assert_eq!(synced.entries, 1);
+    let operation = store.install_from_marketplace("com.example.test").unwrap();
+    assert_eq!(operation.version, "3.0.0");
+    assert_eq!(operation.package_sha256.len(), 64);
+    assert_eq!(store.list_installed().len(), 1);
+
+    let local_zip = local_signer.zip(&root, "1.0.0", 1);
+    std::fs::copy(
+        local_zip,
+        store
+            .marketplace_dir()
+            .join("packages")
+            .join("local-plugin.zip"),
+    )
+    .unwrap();
+    let local = store.sync_marketplace().unwrap();
+    assert_eq!(local.entries, 2);
+    assert!(store
+        .marketplace()
+        .unwrap()
+        .entries
+        .iter()
+        .any(|entry| entry.id == "com.example.local"));
+
+    let second_remote = store.sync_remote_marketplace().unwrap();
+    assert!(second_remote.not_modified);
+    assert!(store
+        .marketplace()
+        .unwrap()
+        .entries
+        .iter()
+        .any(|entry| entry.id == "com.example.local"));
+    server.join().unwrap();
     std::fs::remove_dir_all(root).ok();
 }
 
@@ -1144,5 +1304,447 @@ fn pdx4_quarantine_can_publish_a_root_signed_revocation_response() {
     assert!(store.operator_audit().unwrap().iter().any(|record| {
         record.action == "quarantine_revocations_published" && record.subject == quarantine.id
     }));
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn p0_3_external_publisher_can_verify_issue_renew_and_revoke_a_certificate() {
+    let root = temp_root("p0-3-publisher-onboarding");
+    let signer = Signer::new();
+    let store = store(&root, &signer);
+    let application = store
+        .create_publisher_application(PublisherApplicationRequest::new(
+            "acme.plugins",
+            "Acme Plugins",
+            "plugins@acme.example",
+            vec!["acme.example".into()],
+            signer.release.public().to_base64(),
+            vec!["com.example.test".into()],
+        ))
+        .unwrap();
+    assert_eq!(
+        application.status,
+        PublisherApplicationStatus::PendingVerification
+    );
+    let challenge = application.domains[0].dns_txt.clone();
+    let error = store
+        .verify_publisher_domain(
+            &application.id,
+            "acme.example",
+            "steward-verification=wrong",
+            "marketplace-reviewer",
+        )
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("does not match"));
+    let application = store
+        .verify_publisher_domain(
+            &application.id,
+            "acme.example",
+            &challenge,
+            "marketplace-reviewer",
+        )
+        .unwrap();
+    assert_eq!(
+        application.status,
+        PublisherApplicationStatus::ReadyForReview
+    );
+
+    let root_key = root.join("offline-root.secret");
+    std::fs::write(&root_key, signer.root.to_base64()).unwrap();
+    let error = store
+        .issue_publisher_certificate(&application.id, &root_key, 365, &root_key, "root-custodian")
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("must not overwrite the offline root key"));
+    let certificate_path = root.join("certificates").join("acme-release.json");
+    let issued = store
+        .issue_publisher_certificate(
+            &application.id,
+            &root_key,
+            365,
+            &certificate_path,
+            "root-custodian",
+        )
+        .unwrap();
+    assert_eq!(
+        issued.certificate.status,
+        PublisherCertificateStatus::Active
+    );
+    assert_eq!(issued.publisher.id, "acme.plugins");
+    assert_eq!(
+        issued.publisher.active_key_id(),
+        Some(issued.certificate.key_id.as_str())
+    );
+    let certificate =
+        nsh_package::Certificate::from_json(&std::fs::read_to_string(&certificate_path).unwrap())
+            .unwrap();
+    let package = signer.zip_with_host_version_and_release(
+        &root,
+        "1.0.0",
+        1,
+        serde_json::json!({ "host": ["steward.storage.get"] }),
+        Some("0.1.0"),
+        (&signer.release, &certificate),
+    );
+    assert!(store.inspect(&package).unwrap().installable());
+    assert_eq!(
+        store
+            .plugin_owner("com.example.test")
+            .unwrap()
+            .unwrap()
+            .publisher_id,
+        "acme.plugins"
+    );
+    let submission = store
+        .submit_publisher_package(&package, "publisher:acme")
+        .unwrap();
+    assert_eq!(submission.status, PublisherSubmissionStatus::AwaitingReview);
+    assert!(submission.admission.accepted);
+    let approved = store
+        .approve_publisher_submission(
+            &submission.id,
+            "marketplace-reviewer",
+            "reviewed release notes and scoped capability",
+        )
+        .unwrap();
+    assert_eq!(approved.status, PublisherSubmissionStatus::Approved);
+    let published = store
+        .publish_publisher_submission(&approved.id, "marketplace-reviewer")
+        .unwrap();
+    assert_eq!(
+        published.submission.status,
+        PublisherSubmissionStatus::Published
+    );
+    assert_eq!(published.sync.entries, 1);
+    assert!(store.marketplace().unwrap().entries.iter().any(|entry| {
+        entry.id == "com.example.test"
+            && entry.version == "1.0.0"
+            && entry.package_sha256 == submission.package_sha256
+    }));
+    let withdrawn = store
+        .withdraw_publisher_submission(
+            &published.submission.id,
+            "marketplace-reviewer",
+            "release withdrawn for documentation correction",
+        )
+        .unwrap();
+    assert_eq!(withdrawn.status, PublisherSubmissionStatus::Withdrawn);
+    assert!(store.marketplace().unwrap().entries.is_empty());
+
+    let rejected_package = signer.zip_with_host_version(
+        &root,
+        "1.1.0",
+        2,
+        serde_json::json!({ "host": ["steward.storage.get"] }),
+        None,
+    );
+    let quarantined = store
+        .submit_publisher_package(&rejected_package, "publisher:acme")
+        .unwrap();
+    assert_eq!(quarantined.status, PublisherSubmissionStatus::Quarantined);
+    assert!(quarantined
+        .automatic_blockers
+        .iter()
+        .any(|blocker| blocker.starts_with("public_contract:")));
+    assert!(store
+        .approve_publisher_submission(
+            &quarantined.id,
+            "marketplace-reviewer",
+            "attempted policy override",
+        )
+        .is_err());
+    store
+        .reject_publisher_submission(
+            &quarantined.id,
+            "marketplace-reviewer",
+            "missing minHostVersion",
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .publisher_certificate_alerts(365)
+            .unwrap()
+            .first()
+            .map(|alert| alert.certificate.fingerprint.as_str()),
+        Some(issued.certificate.fingerprint.as_str())
+    );
+
+    let renewed_path = root.join("certificates").join("acme-release-renewed.json");
+    let renewed = store
+        .renew_publisher_certificate(
+            "acme.plugins",
+            &root_key,
+            365,
+            &renewed_path,
+            "marketplace-reviewer",
+            "annual renewal",
+        )
+        .unwrap();
+    assert_ne!(
+        issued.certificate.fingerprint,
+        renewed.certificate.fingerprint
+    );
+    let certificates = store.publisher_certificates().unwrap();
+    assert!(certificates.iter().any(|certificate| {
+        certificate.fingerprint == issued.certificate.fingerprint
+            && certificate.status == PublisherCertificateStatus::Superseded
+    }));
+
+    store
+        .revoke_publisher_certificate(
+            &renewed.certificate.fingerprint,
+            "incident-commander",
+            "release key compromised",
+        )
+        .unwrap();
+    let publisher = store.publisher("acme.plugins").unwrap();
+    assert_eq!(publisher.status, PublisherStatus::Suspended);
+    assert!(publisher
+        .keys
+        .iter()
+        .all(|key| key.status == PublisherKeyStatus::Revoked));
+    let actions = store
+        .operator_audit()
+        .unwrap()
+        .into_iter()
+        .map(|record| record.action)
+        .collect::<BTreeSet<_>>();
+    for action in [
+        "publisher_application_created",
+        "publisher_domain_verified",
+        "publisher_certificate_issued",
+        "publisher_certificate_renewed",
+        "publisher_certificate_revoked",
+    ] {
+        assert!(actions.contains(action), "missing audit action {action}");
+    }
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn p0_3_plugin_id_transfer_and_release_key_recovery_are_audited() {
+    let root = temp_root("p0-3-transfer-recovery");
+    let alpha = Signer::new();
+    let beta = Signer::with_identity("com.example.test", "com.example.test");
+    let store = store_with_roots(
+        &root,
+        &[alpha.root_base64.clone(), beta.root_base64.clone()],
+    );
+
+    let alpha_application = store
+        .create_publisher_application(PublisherApplicationRequest::new(
+            "alpha.publisher",
+            "Alpha Publisher",
+            "alpha@example.com",
+            vec!["alpha.example".into()],
+            alpha.release.public().to_base64(),
+            vec!["com.example.test".into()],
+        ))
+        .unwrap();
+    store
+        .verify_publisher_domain(
+            &alpha_application.id,
+            "alpha.example",
+            &alpha_application.domains[0].dns_txt,
+            "reviewer",
+        )
+        .unwrap();
+    let alpha_root_key = root.join("alpha-root.secret");
+    std::fs::write(&alpha_root_key, alpha.root.to_base64()).unwrap();
+    store
+        .issue_publisher_certificate(
+            &alpha_application.id,
+            &alpha_root_key,
+            90,
+            &root.join("alpha-certificate.json"),
+            "root-custodian",
+        )
+        .unwrap();
+
+    let beta_application = store
+        .create_publisher_application(PublisherApplicationRequest::new(
+            "beta.publisher",
+            "Beta Publisher",
+            "beta@example.com",
+            vec!["beta.example".into()],
+            beta.release.public().to_base64(),
+            vec!["com.example.test".into()],
+        ))
+        .unwrap();
+    store
+        .verify_publisher_domain(
+            &beta_application.id,
+            "beta.example",
+            &beta_application.domains[0].dns_txt,
+            "reviewer",
+        )
+        .unwrap();
+    let beta_root_key = root.join("beta-root.secret");
+    std::fs::write(&beta_root_key, beta.root.to_base64()).unwrap();
+    store
+        .issue_publisher_certificate(
+            &beta_application.id,
+            &beta_root_key,
+            90,
+            &root.join("beta-certificate.json"),
+            "root-custodian",
+        )
+        .unwrap();
+    let beta_certificate = nsh_package::Certificate::from_json(
+        &std::fs::read_to_string(root.join("beta-certificate.json")).unwrap(),
+    )
+    .unwrap();
+    let beta_package = beta.zip_with_host_version_and_release(
+        &root,
+        "1.0.0",
+        1,
+        serde_json::json!({ "host": ["steward.storage.get"] }),
+        Some("0.1.0"),
+        (&beta.release, &beta_certificate),
+    );
+    let staged = store
+        .marketplace_dir()
+        .join("packages")
+        .join(beta_package.file_name().unwrap());
+    std::fs::copy(&beta_package, &staged).unwrap();
+    let before_transfer = store.sync_public_marketplace().unwrap();
+    assert_eq!(before_transfer.entries, 0);
+    assert!(before_transfer
+        .errors
+        .iter()
+        .any(|error| error.contains("not authorized")));
+    assert_eq!(
+        store
+            .plugin_owner("com.example.test")
+            .unwrap()
+            .unwrap()
+            .publisher_id,
+        "alpha.publisher"
+    );
+    let dispute = store
+        .open_plugin_dispute(
+            "com.example.test",
+            "beta.publisher",
+            "ownership-reviewer",
+            "signed transfer agreement",
+        )
+        .unwrap();
+    let resolved = store
+        .resolve_plugin_dispute(
+            &dispute.id,
+            steward_plugin_store::PluginDisputeDecision::TransferApproved,
+            "ownership-reviewer",
+            "claimant evidence accepted",
+        )
+        .unwrap();
+    assert_eq!(
+        resolved.status,
+        steward_plugin_store::PluginDisputeStatus::Resolved
+    );
+    let after_transfer = store.sync_public_marketplace().unwrap();
+    assert_eq!(after_transfer.entries, 1);
+    assert_eq!(
+        store.marketplace().unwrap().entries[0]
+            .publisher_id
+            .as_deref(),
+        Some("beta.publisher")
+    );
+    let ownership = store.plugin_ownership_history("com.example.test").unwrap();
+    assert_eq!(ownership.len(), 2);
+    assert_eq!(ownership[0].publisher_id, "alpha.publisher");
+    assert_eq!(
+        ownership[0].status,
+        steward_plugin_store::PluginOwnershipStatus::Transferred
+    );
+    assert_eq!(ownership[1].publisher_id, "beta.publisher");
+
+    let recovery_key = SecretKey::generate().unwrap();
+    let recovery_application = store
+        .create_publisher_application(
+            PublisherApplicationRequest::new(
+                "beta.publisher",
+                "Beta Publisher",
+                "beta@example.com",
+                vec!["beta.example".into()],
+                recovery_key.public().to_base64(),
+                vec!["com.example.test".into()],
+            )
+            .recovery(),
+        )
+        .unwrap();
+    store
+        .verify_publisher_domain(
+            &recovery_application.id,
+            "beta.example",
+            &recovery_application.domains[0].dns_txt,
+            "security-reviewer",
+        )
+        .unwrap();
+    let recovered = store
+        .issue_publisher_certificate(
+            &recovery_application.id,
+            &beta_root_key,
+            90,
+            &root.join("beta-recovery-certificate.json"),
+            "root-custodian",
+        )
+        .unwrap();
+    assert_eq!(
+        recovered.publisher.active_key_id(),
+        Some(recovery_key.public().id().as_str())
+    );
+    assert!(recovered.publisher.keys.iter().any(|key| {
+        key.key_id == beta.release.public().id() && key.status == PublisherKeyStatus::Revoked
+    }));
+    let actions = store
+        .operator_audit()
+        .unwrap()
+        .into_iter()
+        .map(|record| record.action)
+        .collect::<BTreeSet<_>>();
+    assert!(actions.contains("plugin_id_transferred"));
+    assert!(actions.contains("plugin_ownership_dispute_opened"));
+    assert!(actions.contains("plugin_ownership_dispute_resolved"));
+    assert!(actions.contains("publisher_certificate_recovered"));
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn p0_3_operations_schema_one_migrates_without_losing_publisher_state() {
+    let root = temp_root("p0-3-schema-migration");
+    let signer = Signer::new();
+    let store = store(&root, &signer);
+    std::fs::write(
+        store.data_dir().join("plugin-operations.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "schemaVersion": 1,
+            "publishers": {},
+            "quarantines": [],
+            "audit": []
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(store.publishers().unwrap().is_empty());
+    store
+        .create_publisher_application(PublisherApplicationRequest::new(
+            "schema.publisher",
+            "Schema Publisher",
+            "schema@example.com",
+            vec!["schema.example".into()],
+            signer.release.public().to_base64(),
+            vec!["schema.example.plugin".into()],
+        ))
+        .unwrap();
+    let state: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(store.data_dir().join("plugin-operations.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(state["schemaVersion"], 3);
+    assert_eq!(
+        state["publisherApplications"]
+            .as_object()
+            .map(|applications| applications.len()),
+        Some(1)
+    );
     std::fs::remove_dir_all(root).ok();
 }
