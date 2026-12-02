@@ -55,13 +55,13 @@ application runtime:
 1. Steward's launcher is an NSH Rust root rendered by `nsh-platform-gpui`;
    the settings window is a GPUI Kit view with `Root` and `Settings`.
 2. The product uses GPUI Fast directly and pins:
-   - `gpui-fast = =0.1.19`
-   - `gpui-fast-platform = =0.1.19`
-   - `gpui-kit = =0.11.0` with its `gpui-fast` feature, so NSH and the
+   - `gpui-fast = =0.1.20`
+   - `gpui-fast-platform = =0.1.20`
+   - `gpui-kit = =0.12.0` with its `gpui-fast` feature, so NSH and the
      settings components share one GPUI backend.
-3. NSH crates are pinned to published version `0.7.0`. The published
-   `nsh-platform-gpui` crate requires GPUI Fast `0.1.19`, so Steward upgrades
-   the renderer and NSH together without a compatibility patch.
+3. NSH crates are pinned to published version `0.8.0`. GPUI Fast `0.1.20`,
+   GPUI Kit `0.12.0`, and NSH `0.8.0` are upgraded together without a
+   compatibility patch.
 4. Each plugin command opens one isolated plugin-host presentation. Schema-v3
    commands select `windowed` or `embedded`; embedded uses a managed frameless
    hosted surface without moving the VM into the shell. A second command for
@@ -284,6 +284,28 @@ Evidence:
   `nsh test` passed Calendar (17), Clipboard History (4), Git Repositories (2),
   Local Files (1), Network Check (2), Secret Notes (1), and UI Showcase (4):
   31 tests total.
+- Dependency refresh (2026-12-02): NSH crates and CLI moved from `0.7.0` to
+  `0.8.0`, GPUI Fast and its platform crate from `0.1.19` to `0.1.20`, and
+  GPUI Kit from `0.11.0` to `0.12.0`. GPUI Fast `0.1.20` requires Rust
+  `1.100.0`, so the repository toolchain moved from `1.97.1`. The dependency
+  graph contains one copy of `nsh-platform-gpui` and one copy of `gpui-fast`.
+- The NSH 0.8.0 refresh changes `KeyOptions::over_focused` from `bool` to
+  `OverFocused`; Steward's launcher keys use `OverFocused::Never` to preserve
+  the previous window-only behavior. Rust 1.100.0 Clippy required `as_chunks`
+  in executable icon color conversion.
+- NSH 0.8.0 validation passed with `cargo fmt --all --check`,
+  `cargo clippy --workspace --all-targets -- -D warnings`,
+  `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build`,
+  `pnpm contract:check`, and `pnpm sdk:pack`. The isolated NSH 0.8.0 CLI passed
+  `nsh check` and release builds for all seven official plugins. `nsh test`
+  passed Calendar (17), Clipboard History (4), Git Repositories (2), Local
+  Files (1), Network Check (2), Secret Notes (1), and UI Showcase (4), for 31
+  tests total. The Calendar selected-day test now chooses a date independent of
+  the current day before checking keyboard navigation.
+- `cargo test --workspace` ran 133 app tests with 131 passed, 1 ignored, and
+  the existing Windows process-tree fixture still failed before creating its
+  descendant marker. `cargo test --workspace --exclude steward-app` passed all
+  127 tests in the remaining crates.
 
 ### NSH-2: Steward shell
 

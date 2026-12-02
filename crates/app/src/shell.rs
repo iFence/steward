@@ -7,7 +7,7 @@ use std::time::Duration;
 use nsh_base::{menu, menu_item, MenuEvent};
 use nsh_core::canvas::{LineCap, LineJoin};
 use nsh_core::element::{input, StyleRefinement};
-use nsh_core::keymap::When;
+use nsh_core::keymap::{OverFocused, When};
 use nsh_core::prelude::*;
 use steward_ui_components::{result_list, LauncherRow};
 
@@ -1326,7 +1326,7 @@ fn bind_launcher_key(key: &str, repeat: bool, handler: Rc<dyn Fn(&str)>) {
             repeat,
             pass_through: false,
             for_focus: false,
-            over_focused: false,
+            over_focused: OverFocused::Never,
         },
         move |key| handler(key),
     );

@@ -57,7 +57,7 @@ steward/
 
 Prerequisites:
 
-- Rust 1.97.1 with the MSVC target
+- Rust 1.100.0 with the MSVC target
 - Node.js 20 or newer
 - pnpm 11
 - The pinned NSH CLI for plugin development
@@ -65,7 +65,7 @@ Prerequisites:
 Install the matching NSH CLI:
 
 ```powershell
-cargo install --locked --version 0.7.0 nsh-cli
+cargo install --locked --version 0.8.0 nsh-cli
 ```
 
 Build and run:

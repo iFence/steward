@@ -24,7 +24,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
@@ -51,12 +51,12 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: dtolnay/rust-toolchain@1.100.0
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: pdx1-plugin-cli
       - name: Install pinned NSH CLI
-        run: cargo install --locked nsh-cli --version 0.7.0
+        run: cargo install --locked nsh-cli --version 0.8.0
       - name: install
         run: pnpm install --frozen-lockfile
       - name: plugin contract

@@ -59,7 +59,7 @@ jobs:
 
       # Same toolchain as CI: the gpui dependency is a `gpui-pre` snapshot that
       # must be built with the version in rust-toolchain.toml.
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: dtolnay/rust-toolchain@1.100.0
 
       - uses: Swatinem/rust-cache@v2
 
@@ -105,7 +105,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: dtolnay/rust-toolchain@1.100.0
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -121,7 +121,7 @@ jobs:
           cache: pnpm
 
       - name: Install pinned NSH CLI
-        run: cargo install --locked nsh-cli --version 0.7.0
+        run: cargo install --locked nsh-cli --version 0.8.0
 
       - name: install
         run: pnpm install --frozen-lockfile

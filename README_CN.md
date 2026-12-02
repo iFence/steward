@@ -55,7 +55,7 @@ steward/
 
 前置要求：
 
-- Rust 1.97.1 与 MSVC target
+- Rust 1.100.0 与 MSVC target
 - Node.js 20 或更高版本
 - pnpm 11
 - 开发插件所需的固定版本 NSH CLI
@@ -63,7 +63,7 @@ steward/
 安装匹配版本的 NSH CLI：
 
 ```powershell
-cargo install --locked --version 0.7.0 nsh-cli
+cargo install --locked --version 0.8.0 nsh-cli
 ```
 
 构建与运行：

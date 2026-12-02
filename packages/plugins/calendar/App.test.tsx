@@ -389,7 +389,10 @@ test("calendar distinguishes the selected day from today", async () => {
   const current = new Date();
   const year = current.getFullYear();
   const month = current.getMonth() + 1;
-  const selectedDay = current.getDate() === 1 ? 2 : 1;
+  const daysInMonth = new Date(year, month, 0).getDate();
+  // Keep this day and the next one distinct from today, and keep the
+  // following down-arrow target inside the same month.
+  const selectedDay = current.getDate() <= daysInMonth - 9 ? current.getDate() + 1 : 1;
   const pad = (value: number) => String(value).padStart(2, "0");
   const todayIso = `${year}-${pad(month)}-${pad(current.getDate())}`;
   const selectedIso = `${year}-${pad(month)}-${pad(selectedDay)}`;
