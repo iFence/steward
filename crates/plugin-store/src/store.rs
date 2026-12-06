@@ -5,6 +5,7 @@ use semver::Version;
 use steward_plugin_contract::CapabilityDescriptor;
 use steward_plugin_registry::manifest::load_manifest;
 use steward_plugin_registry::Registry;
+use steward_storage::Storage;
 
 use crate::archive::{write_distribution, PreparedPackage};
 use crate::{
@@ -251,6 +252,7 @@ pub(crate) fn remove(store: &PluginStore, plugin_id: &str) -> Result<PluginOpera
     }
     cleanup_pruned(store, &pruned);
     store.refresh_route_cache()?;
+    purge_plugin_state(store, plugin_id)?;
     Ok(PluginOperation {
         action: PluginOperationKind::Remove,
         plugin_id: plugin_id.to_owned(),
@@ -345,6 +347,22 @@ pub(crate) fn rollback(
         added_capabilities,
         consent_required,
     })
+}
+
+/// Deletes host-owned state that belongs to an uninstalled plugin: stored
+/// preferences, capability grants and audit, and its private host storage.
+/// A reinstall therefore asks for sensitive permissions again. Retained
+/// package history is left to the normal history limit.
+fn purge_plugin_state(store: &PluginStore, plugin_id: &str) -> Result<()> {
+    Storage::open_at(store.data_dir())
+        .and_then(|storage| storage.remove_plugin_state(plugin_id))
+        .context("remove plugin preferences and capability grants")?;
+    let data_root = store.data_dir().join(crate::PLUGIN_DATA_DIR);
+    let target = data_root.join(plugin_id);
+    if target.exists() {
+        remove_directory_under(&data_root, &target)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn refresh_route_cache(store: &PluginStore) -> Result<()> {

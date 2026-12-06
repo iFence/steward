@@ -24,6 +24,9 @@ Conventions:
   capabilities with Allow and Revoke actions and recent denied calls. Sensitive
   capabilities are confirmed before the first plugin launch, update additions
   remain denied until approved, and revocation applies to open plugin windows.
+- **Plugin uninstall**: An uninstall deletes the plugin's preferences,
+  permission grants, stored host data, and secrets, so reinstalling asks again
+  for sensitive permissions.
 - **External publisher onboarding**: `steward-plugin` can now collect a
   publisher application, verify DNS TXT domain control, issue and renew
   certificates with an offline root, recover a compromised release key, revoke

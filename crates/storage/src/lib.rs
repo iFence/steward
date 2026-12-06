@@ -215,6 +215,32 @@ impl Storage {
         preferences::set(&self.conn, plugin_id, key, value, updated_at)
     }
 
+    /// Delete every host-owned record for one plugin: preferences, capability
+    /// grants, and the capability audit. Uninstall calls this so a later
+    /// reinstall starts without retained grants.
+    pub fn remove_plugin_state(&self, plugin_id: &str) -> Result<()> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .context("begin plugin state removal")?;
+        tx.execute(
+            "DELETE FROM plugin_preferences WHERE plugin_id = ?1",
+            [plugin_id],
+        )
+        .context("delete plugin preferences")?;
+        tx.execute(
+            "DELETE FROM capability_grants WHERE plugin_id = ?1",
+            [plugin_id],
+        )
+        .context("delete plugin capability grants")?;
+        tx.execute(
+            "DELETE FROM capability_audit WHERE plugin_id = ?1",
+            [plugin_id],
+        )
+        .context("delete plugin capability audit")?;
+        tx.commit().context("commit plugin state removal")
+    }
+
     /// Record that `path` was launched: bump the count and update last-used.
     pub fn upsert_usage(&self, path: &Path) -> Result<()> {
         apps::upsert_usage(&self.conn, path)
@@ -423,5 +449,67 @@ mod tests {
         let two = storage.plugin_preferences("com.example.two").unwrap();
         assert_eq!(one.get("theme"), Some(&serde_json::json!("system")));
         assert_eq!(two.get("theme"), Some(&serde_json::json!("light")));
+    }
+
+    #[test]
+    fn remove_plugin_state_deletes_only_that_plugin() {
+        let storage = Storage::open_in_memory().unwrap();
+        for plugin_id in ["com.example.one", "com.example.two"] {
+            storage
+                .set_plugin_preference(plugin_id, "theme", &serde_json::json!("dark"), 10)
+                .unwrap();
+            storage
+                .grant_capability(&NewCapabilityGrant {
+                    plugin_id: plugin_id.into(),
+                    publisher_fingerprint: "SHA256:publisher".into(),
+                    version_range: "^1.0.0".into(),
+                    capability: "steward.clipboard.write".into(),
+                    scope: "host=steward".into(),
+                    granted_at: 10,
+                })
+                .unwrap();
+            storage
+                .append_capability_audit(&NewCapabilityAuditEntry {
+                    plugin_id: plugin_id.into(),
+                    publisher_fingerprint: "SHA256:publisher".into(),
+                    capability: "steward.clipboard.write".into(),
+                    scope: "host=steward".into(),
+                    outcome: "denied".into(),
+                    occurred_at: 11,
+                    detail: None,
+                })
+                .unwrap();
+        }
+
+        storage.remove_plugin_state("com.example.one").unwrap();
+
+        assert!(storage
+            .plugin_preferences("com.example.one")
+            .unwrap()
+            .is_empty());
+        assert!(storage
+            .capability_grant_history("com.example.one")
+            .unwrap()
+            .is_empty());
+        assert!(storage
+            .capability_audit("com.example.one")
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            storage.plugin_preferences("com.example.two").unwrap().len(),
+            1
+        );
+        assert_eq!(
+            storage
+                .capability_grant_history("com.example.two")
+                .unwrap()
+                .len(),
+            1
+        );
+        // Granting also appends an audit entry, so the untouched plugin has two.
+        assert_eq!(
+            storage.capability_audit("com.example.two").unwrap().len(),
+            2
+        );
     }
 }

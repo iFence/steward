@@ -8673,6 +8673,7 @@ dependencies = [
  "sha2 0.10.9",
  "steward-plugin-contract",
  "steward-plugin-registry",
+ "steward-storage",
  "ureq",
  "url",
  "zip",

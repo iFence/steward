@@ -10,8 +10,9 @@ use steward_plugin_store::{
     create_revocation_list, scaffold_plugin, PluginOperationKind, PluginStore, PluginStoreConfig,
     PublisherApplicationRequest, PublisherApplicationStatus, PublisherCertificateStatus,
     PublisherKeyStatus, PublisherRegistrationRequest, PublisherStatus, PublisherSubmissionStatus,
-    QuarantineRequest, QuarantineStatus, QuarantineTarget, ScaffoldOptions,
+    QuarantineRequest, QuarantineStatus, QuarantineTarget, ScaffoldOptions, PLUGIN_DATA_DIR,
 };
+use steward_storage::{NewCapabilityGrant, Storage};
 
 struct Signer {
     root: SecretKey,
@@ -551,6 +552,87 @@ fn install_update_and_rollback_restore_verified_history() {
         store.history("com.example.test").unwrap()[0].version,
         "1.0.0"
     );
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn remove_purges_plugin_state_so_a_reinstall_needs_fresh_consent() {
+    let root = temp_root("remove-purge");
+    let signer = Signer::new();
+    let store = store(&root, &signer);
+    let zip = signer.zip(&root, "1.0.0", 1);
+    store.install(&zip).unwrap();
+
+    let data_dir = root.join("data");
+    let storage = Storage::open_at(&data_dir).unwrap();
+    for plugin_id in ["com.example.test", "com.example.other"] {
+        storage
+            .set_plugin_preference(
+                plugin_id,
+                "workspace",
+                &serde_json::json!("D:\\projects"),
+                1,
+            )
+            .unwrap();
+        storage
+            .grant_capability(&NewCapabilityGrant {
+                plugin_id: plugin_id.into(),
+                publisher_fingerprint: "SHA256:publisher".into(),
+                version_range: "^1.0.0".into(),
+                capability: "steward.clipboard.write".into(),
+                scope: "host=steward".into(),
+                granted_at: 1,
+            })
+            .unwrap();
+        let host_storage = data_dir
+            .join(PLUGIN_DATA_DIR)
+            .join(plugin_id)
+            .join("steward-host-storage.json");
+        std::fs::create_dir_all(host_storage.parent().unwrap()).unwrap();
+        std::fs::write(&host_storage, b"{\"pinned\":\"[]\"}").unwrap();
+    }
+
+    store.remove("com.example.test").unwrap();
+
+    assert!(storage
+        .plugin_preferences("com.example.test")
+        .unwrap()
+        .is_empty());
+    assert!(storage
+        .capability_grant_history("com.example.test")
+        .unwrap()
+        .is_empty());
+    assert!(!data_dir
+        .join(PLUGIN_DATA_DIR)
+        .join("com.example.test")
+        .exists());
+    assert_eq!(
+        storage
+            .plugin_preferences("com.example.other")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        storage
+            .capability_grant_history("com.example.other")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(data_dir
+        .join(PLUGIN_DATA_DIR)
+        .join("com.example.other")
+        .join("steward-host-storage.json")
+        .is_file());
+
+    // Reinstalling the same package works and has no retained grant.
+    store.install(&zip).unwrap();
+    assert_eq!(store.list_installed().len(), 1);
+    assert!(storage
+        .active_capability_grants("com.example.test")
+        .unwrap()
+        .is_empty());
     std::fs::remove_dir_all(root).ok();
 }
 

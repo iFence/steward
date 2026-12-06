@@ -6,7 +6,7 @@ API、本地预览、无头测试、临时签名、完整 Steward 集成测试�
 相关规范：
 
 - [NSH 插件 API](nsh-plugin-api.md)
-- [Steward Plugin Manifest v2](plugin-manifest-spec.md)
+- [Steward Plugin Manifest v3](plugin-manifest-spec.md)
 - [Extension API](extension-api.md)
 - [NSH 迁移计划与状态](nsh-migration.md)
 - [开发者模式与一键重载](plugin-developer-mode-zh-CN.md)

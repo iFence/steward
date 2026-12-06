@@ -60,6 +60,9 @@ pub const MAX_ARCHIVE_ENTRY_COUNT: usize = 64;
 pub const MAX_PACKAGE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_UNPACKED_BYTES: u64 = 96 * 1024 * 1024;
 pub const MAX_HISTORY_VERSIONS: usize = 5;
+/// Directory under the Steward data directory that holds each plugin's
+/// private host storage, keyed by plugin ID.
+pub const PLUGIN_DATA_DIR: &str = "nsh-data";
 pub const DEFAULT_REMOTE_MARKETPLACE_URL: &str =
     "https://ifence.github.io/awesome-steward-plugins/catalog.json";
 

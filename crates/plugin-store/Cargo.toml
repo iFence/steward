@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 steward-plugin-registry = { path = "../plugin-registry" }
 steward-plugin-contract = { path = "../plugin-contract" }
+steward-storage = { path = "../storage" }
 nsh-core.workspace = true
 nsh-engine.workspace = true
 nsh-package.workspace = true

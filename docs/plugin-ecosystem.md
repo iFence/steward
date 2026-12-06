@@ -91,6 +91,11 @@ activation, Steward moves the current package into managed history under
 retained. State is recorded atomically in `plugin-store.json`, and the route
 cache is refreshed after each operation.
 
+Removing a plugin also deletes its host-owned state: stored preferences,
+capability grants and their audit trail, and its private host storage. A later
+reinstall therefore asks again for sensitive permissions. Retained package
+history stays subject to the five-version limit.
+
 Rollback restores a retained, re-verified package. It is intentionally subject
 to NSH's anti-downgrade rule: after a newer build has been accepted as healthy,
 NSH refuses older builds. In that case Steward reports the security refusal and

@@ -750,7 +750,7 @@ fn run_child_window(
         })
         .expect("spawn plugin control reader");
 
-    let nsh_data_dir = data_dir.join("nsh-data");
+    let nsh_data_dir = data_dir.join(steward_plugin_store::PLUGIN_DATA_DIR);
     let storage_path = nsh_data_dir
         .join(&initial.plugin_id)
         .join("steward-host-storage.json");
