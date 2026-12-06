@@ -111,9 +111,10 @@ the current database state, so declaration revocation applies without
 restarting Steward. Selected filesystem roots are checked again on every
 filesystem or system-open call, so root revocation applies to an already-open
 plugin process.
-Settings > Plugins lists each declared capability with an explanation and
-Allow/Revoke controls. The background action revalidates the installed signed
-package before creating or removing a grant.
+Settings > Plugins shows one permission summary line per installed plugin.
+Manage reveals each sensitive capability with an explanation and Allow/Revoke
+controls; auto-granted declarations are not listed. The background action
+revalidates the installed signed package before creating or removing a grant.
 
 When an update adds a sensitive declaration, `PluginOperation` returns
 `addedCapabilities` and `consentRequired`. Existing grants use exact scopes, so

@@ -20,13 +20,19 @@ Conventions:
   settings window while the launcher is visible; the default is `Ctrl+,`.
 - **About page polish**: Check for Updates now has a visible outline, and the
   duplicate version label beside the update actions has been removed.
-- **Plugin permission consent**: Settings now shows scoped, grouped plugin
-  capabilities with Allow and Revoke actions and recent denied calls. Sensitive
-  capabilities are confirmed before the first plugin launch, update additions
-  remain denied until approved, and revocation applies to open plugin windows.
-- **Plugin uninstall**: An uninstall deletes the plugin's preferences,
-  permission grants, stored host data, and secrets, so reinstalling asks again
-  for sensitive permissions.
+- **Plugin permission consent**: Sensitive capabilities are confirmed before
+  the first plugin launch, update additions remain denied until approved, and
+  revocation applies to open plugin windows. Each installed plugin shows a
+  one-line permission summary, and Manage reveals the Allow and Revoke actions
+  and recent denied calls. Marketplace cards state what a plugin needs access
+  to.
+- **Plugin uninstall**: Settings now asks for confirmation before removing a
+  plugin. An uninstall deletes the plugin's preferences, permission grants,
+  stored host data, and secrets, so reinstalling asks again for sensitive
+  permissions.
+- **Plugin install picker**: Install ZIP and Install Folder now open in the
+  Downloads folder and remember the last-used folder. The ZIP picker only offers
+  `.zip` files.
 - **External publisher onboarding**: `steward-plugin` can now collect a
   publisher application, verify DNS TXT domain control, issue and renew
   certificates with an offline root, recover a compromised release key, revoke

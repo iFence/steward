@@ -145,12 +145,32 @@ pub(crate) fn scope_label(scope: &str, i18n: &Localization) -> String {
     )
 }
 
-pub(crate) fn sensitivity_label(sensitive: bool, i18n: &Localization) -> String {
-    i18n.translate(if sensitive {
-        "settings-plugin-capability-sensitive"
-    } else {
-        "settings-plugin-capability-standard"
-    })
+/// Categories holding at least one sensitive capability, in first-seen order.
+///
+/// Only sensitive capabilities need a user decision, so this is what a summary
+/// line names; auto-granted declarations are omitted.
+pub(crate) fn sensitive_categories<'a>(
+    capabilities: impl IntoIterator<Item = &'a CapabilityDescriptor>,
+) -> Vec<CapabilityCategory> {
+    let mut categories = Vec::new();
+    for descriptor in capabilities {
+        if !descriptor.sensitive {
+            continue;
+        }
+        let category = category(&descriptor.permission);
+        if !categories.contains(&category) {
+            categories.push(category);
+        }
+    }
+    categories
+}
+
+pub(crate) fn capability_summary(categories: &[CapabilityCategory], i18n: &Localization) -> String {
+    categories
+        .iter()
+        .map(|category| category.label(i18n))
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 pub(crate) fn replace_placeholder(mut template: String, name: &str, value: &str) -> String {
@@ -188,6 +208,24 @@ mod tests {
         assert_eq!(grouped[&CapabilityCategory::Network].len(), 1);
         assert_eq!(grouped[&CapabilityCategory::Process].len(), 1);
         assert_eq!(grouped[&CapabilityCategory::System].len(), 1);
+    }
+
+    #[test]
+    fn summaries_name_only_categories_with_sensitive_capabilities() {
+        let capabilities = [
+            CapabilityDescriptor::new(STORAGE_GET, "host=steward"),
+            CapabilityDescriptor::new(FS_READ_TEXT, "host=steward"),
+            CapabilityDescriptor::new(FS_WRITE_TEXT, "host=steward"),
+            CapabilityDescriptor::new(EXEC_RUN, "executable=git.exe"),
+            CapabilityDescriptor::new(FEEDBACK_TOAST, "host=steward"),
+        ];
+        let categories = sensitive_categories(capabilities.iter());
+        assert_eq!(
+            categories,
+            vec![CapabilityCategory::Files, CapabilityCategory::Process]
+        );
+        let english = Localization::new_with_language(Some("en")).unwrap();
+        assert_eq!(capability_summary(&categories, &english), "Files · Process");
     }
 
     #[test]

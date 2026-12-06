@@ -1,7 +1,7 @@
 //! GPUI Kit settings window.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     rc::Rc,
     sync::{Arc, LazyLock},
 };
@@ -9,8 +9,7 @@ use std::{
 use gpui::{
     div, img, px, rgb, Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle,
     FontWeight, Image, ImageFormat, ImageSource, InteractiveElement, IntoElement, Keystroke,
-    ParentElement, PathPromptOptions, Render, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Window,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
 };
 use gpui_kit::{
     assets::IconName,
@@ -33,7 +32,8 @@ use gpui_kit::{
 
 use crate::{
     capability_ui::{
-        capability_label, grouped_capabilities, replace_placeholder, scope_label, sensitivity_label,
+        capability_label, capability_summary, grouped_capabilities, replace_placeholder,
+        scope_label, sensitive_categories,
     },
     developer_diagnostics::DeveloperDiagnosticsPort,
     i18n::Localization,
@@ -96,6 +96,8 @@ pub(crate) struct StewardSettings {
     settings_hotkey_status: SharedString,
     plugin_search: Entity<InputState>,
     _plugin_search_subscription: Subscription,
+    /// Installed plugins whose permission details are expanded in Settings.
+    expanded_plugin_capabilities: BTreeSet<String>,
     pending_update_dialog: bool,
 }
 
@@ -349,8 +351,16 @@ impl StewardSettings {
             settings_hotkey_status: SharedString::default(),
             plugin_search,
             _plugin_search_subscription,
+            expanded_plugin_capabilities: BTreeSet::new(),
             pending_update_dialog: false,
         }
+    }
+
+    fn toggle_plugin_capabilities(&mut self, plugin_id: String, cx: &mut Context<Self>) {
+        if !self.expanded_plugin_capabilities.remove(&plugin_id) {
+            self.expanded_plugin_capabilities.insert(plugin_id);
+        }
+        cx.notify();
     }
 
     fn on_plugin_search_event(
@@ -693,6 +703,7 @@ impl Render for StewardSettings {
                     let developer_diagnostics = developer_diagnostics.clone();
                     let i18n = plugin_i18n;
                     let plugin_search = plugin_search.clone();
+                    let plugin_settings = view.clone();
                     move |_options, _window, cx| {
                         render_plugins(
                             port.clone(),
@@ -700,6 +711,7 @@ impl Render for StewardSettings {
                             developer_diagnostics.clone(),
                             i18n.clone(),
                             &plugin_search,
+                            &plugin_settings,
                             cx,
                         )
                     }
@@ -1059,10 +1071,12 @@ fn render_plugins(
     developer_diagnostics: DeveloperDiagnosticsPort,
     i18n: Rc<Localization>,
     plugin_search: &Entity<InputState>,
+    settings: &Entity<StewardSettings>,
     cx: &mut App,
 ) -> impl IntoElement {
     let developer_mode = developer_diagnostics.is_enabled();
     let busy = snapshot.busy;
+    let expanded_plugin_capabilities = &settings.read(cx).expanded_plugin_capabilities;
     let query = plugin_search.read(cx).value().trim().to_lowercase();
     let matching_plugins = snapshot
         .catalog
@@ -1104,6 +1118,8 @@ fn render_plugins(
     let refresh_port = port.clone();
     let install_zip_port = port.clone();
     let install_directory_port = port.clone();
+    let install_zip_title = i18n.translate("settings-plugin-install-package");
+    let install_directory_title = install_zip_title.clone();
     content = content.child(
         h_flex()
             .w_full()
@@ -1123,8 +1139,14 @@ fn render_plugins(
                     .outline()
                     .compact()
                     .disabled(busy)
-                    .on_click(move |_, _, cx| {
-                        prompt_for_plugin_package(cx, install_zip_port.clone(), true);
+                    .on_click(move |_, window, cx| {
+                        prompt_for_plugin_package(
+                            window,
+                            cx,
+                            install_zip_port.clone(),
+                            true,
+                            install_zip_title.clone(),
+                        );
                     }),
             )
             .child(
@@ -1133,8 +1155,14 @@ fn render_plugins(
                     .outline()
                     .compact()
                     .disabled(busy)
-                    .on_click(move |_, _, cx| {
-                        prompt_for_plugin_package(cx, install_directory_port.clone(), false);
+                    .on_click(move |_, window, cx| {
+                        prompt_for_plugin_package(
+                            window,
+                            cx,
+                            install_directory_port.clone(),
+                            false,
+                            install_directory_title.clone(),
+                        );
                     }),
             ),
     );
@@ -1226,6 +1254,8 @@ fn render_plugins(
         let update_id = plugin_id.clone();
         let rollback_id = plugin_id.clone();
         let remove_id = plugin_id.clone();
+        let remove_name = plugin.manifest.name.clone();
+        let remove_i18n = i18n.clone();
         let reload_id = plugin_id.clone();
         let rollback_version = plugin
             .history
@@ -1348,12 +1378,14 @@ fn render_plugins(
             .child(render_installed_capabilities(
                 InstalledCapabilityView {
                     port: port.clone(),
+                    settings: settings.clone(),
                     plugin_id: &plugin_id,
                     plugin_name: &plugin.manifest.name,
                     publisher: &author,
                     capabilities,
                     audit,
                     pending_review,
+                    expanded: expanded_plugin_capabilities.contains(&plugin_id),
                     busy,
                     i18n: &i18n,
                 },
@@ -1382,9 +1414,16 @@ fn render_plugins(
                             this.bg(cx.theme().danger.opacity(0.12))
                                 .text_color(cx.theme().danger)
                         })
-                        .on_click(move |_, _, _| {
+                        .on_click(move |_, window, cx| {
                             if !busy {
-                                remove_port.remove(remove_id.clone());
+                                open_remove_plugin_dialog(
+                                    window,
+                                    cx,
+                                    remove_port.clone(),
+                                    remove_id.clone(),
+                                    remove_name.clone(),
+                                    remove_i18n.clone(),
+                                );
                             }
                         })
                         .child(
@@ -1420,22 +1459,17 @@ fn render_plugins(
     content
 }
 
-fn prompt_for_plugin_package(cx: &mut App, port: PluginManagementPort, files: bool) {
-    let selected = cx.prompt_for_paths(PathPromptOptions {
-        files,
-        directories: !files,
-        multiple: false,
-        prompt: Some(SharedString::from(if files {
-            "Select a plugin ZIP"
-        } else {
-            "Select a plugin folder"
-        })),
-    });
+fn prompt_for_plugin_package(
+    window: &mut Window,
+    cx: &mut App,
+    port: PluginManagementPort,
+    files: bool,
+    title: String,
+) {
+    let selected = crate::platform::pick_plugin_package(window, cx, files, title);
     cx.spawn(async move |_| {
-        if let Ok(Ok(Some(paths))) = selected.await {
-            if let Some(path) = paths.into_iter().next() {
-                port.install_path(path);
-            }
+        if let Ok(Ok(Some(path))) = selected.await {
+            port.install_path(path);
         }
     })
     .detach();
@@ -1627,12 +1661,7 @@ fn render_marketplace(
                     ),
             );
         }
-        card = card.child(render_marketplace_capabilities(
-            &entry.capabilities,
-            &author,
-            i18n,
-            cx,
-        ));
+        card = card.child(render_marketplace_access(&entry.capabilities, i18n, cx));
         if let Some(channel) = channel_label {
             card = card.child(div().text_size(px(10.0)).child(channel));
         }
@@ -1657,10 +1686,10 @@ fn render_marketplace(
                     .compact()
                     .disabled(
                         busy || entry.revoked
-                            || entry.download_url.is_none()
-                                && entry.source == MarketplaceSource::Remote,
+                            || (entry.download_url.is_none()
+                                && entry.source == MarketplaceSource::Remote)
+                            || !compatible,
                     )
-                    .disabled(!compatible)
                     .on_click(move |_, _, _| install_port.install(install_id.clone())),
             ),
         );
@@ -1703,109 +1732,40 @@ fn marketplace_entry_is_compatible(entry: &MarketplaceEntry) -> bool {
     required <= current
 }
 
-fn render_marketplace_capabilities(
+/// One line naming what the plugin needs access to. The decision itself is
+/// made in the consent dialog on first launch.
+fn render_marketplace_access(
     capabilities: &[CapabilityDescriptor],
-    publisher: &str,
     i18n: &Localization,
     cx: &App,
 ) -> AnyElement {
-    if capabilities.is_empty() {
-        return div()
-            .text_size(px(11.0))
-            .text_color(cx.theme().muted_foreground)
-            .child(i18n.translate("settings-plugin-no-capabilities"))
-            .into_any_element();
-    }
-
-    let grouped = grouped_capabilities(capabilities);
-    let mut section = v_flex()
-        .w_full()
-        .gap_2()
-        .p_2()
-        .rounded(px(8.0))
-        .bg(cx.theme().muted)
-        .child(
-            h_flex()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(i18n.translate("settings-plugin-capabilities")),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.0))
-                        .text_color(cx.theme().muted_foreground)
-                        .child(capabilities.len().to_string()),
-                ),
-        );
-
-    for (category, descriptors) in grouped {
-        let mut group = v_flex().w_full().gap_1().child(
-            div()
-                .text_size(px(10.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(cx.theme().muted_foreground)
-                .child(category.label(i18n)),
-        );
-        for descriptor in descriptors {
-            group = group.child(
-                v_flex()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .gap_1()
-                    .p_2()
-                    .rounded(px(6.0))
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().background)
-                    .child(
-                        div()
-                            .w_full()
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(capability_label(&descriptor.permission, i18n)),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .text_size(px(9.0))
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!(
-                                "{} · {}",
-                                scope_label(&descriptor.scope, i18n),
-                                sensitivity_label(descriptor.sensitive, i18n)
-                            )),
-                    ),
-            );
-        }
-        section = section.child(group);
-    }
-
-    section
-        .child(
-            div()
-                .text_size(px(9.0))
-                .text_color(cx.theme().muted_foreground)
-                .child(replace_placeholder(
-                    i18n.translate("settings-plugin-capability-publisher-declared"),
-                    "publisher",
-                    publisher,
-                )),
+    let categories = sensitive_categories(capabilities.iter());
+    let text = if categories.is_empty() {
+        i18n.translate("settings-plugin-capability-none-needed")
+    } else {
+        replace_placeholder(
+            i18n.translate("settings-plugin-marketplace-access"),
+            "access",
+            &capability_summary(&categories, i18n),
         )
+    };
+    div()
+        .text_size(px(11.0))
+        .text_color(cx.theme().muted_foreground)
+        .child(text)
         .into_any_element()
 }
 
 struct InstalledCapabilityView<'a> {
     port: PluginManagementPort,
+    settings: Entity<StewardSettings>,
     plugin_id: &'a str,
     plugin_name: &'a str,
     publisher: &'a str,
     capabilities: Vec<PluginCapabilitySnapshot>,
     audit: Vec<PluginCapabilityAuditSnapshot>,
     pending_review: bool,
+    expanded: bool,
     busy: bool,
     i18n: &'a Rc<Localization>,
 }
@@ -1813,12 +1773,14 @@ struct InstalledCapabilityView<'a> {
 fn render_installed_capabilities(view: InstalledCapabilityView<'_>, cx: &App) -> AnyElement {
     let InstalledCapabilityView {
         port,
+        settings,
         plugin_id,
         plugin_name,
         publisher,
         capabilities,
         audit,
         pending_review,
+        expanded,
         busy,
         i18n,
     } = view;
@@ -1830,9 +1792,78 @@ fn render_installed_capabilities(view: InstalledCapabilityView<'_>, cx: &App) ->
             .into_any_element();
     }
 
-    let grouped =
-        grouped_capabilities(capabilities.iter().map(|capability| &capability.descriptor));
-    let mut section = v_flex()
+    // Only sensitive declarations need a decision from the user. Auto-granted
+    // rows are enforced silently and are not listed.
+    let managed = capabilities
+        .iter()
+        .filter(|capability| !capability.automatic)
+        .cloned()
+        .collect::<Vec<_>>();
+    let categories = sensitive_categories(managed.iter().map(|capability| &capability.descriptor));
+    let unallowed = managed
+        .iter()
+        .filter(|capability| capability.needs_user_grant() && capability.release_allowed)
+        .count();
+    let mut summary = if categories.is_empty() {
+        i18n.translate("settings-plugin-capability-none-needed")
+    } else {
+        format!(
+            "{}: {}",
+            i18n.translate("settings-plugin-capabilities"),
+            capability_summary(&categories, i18n)
+        )
+    };
+    if unallowed > 0 {
+        summary = format!(
+            "{summary} · {}",
+            replace_placeholder(
+                i18n.translate("settings-plugin-capability-unallowed-count"),
+                "count",
+                &unallowed.to_string(),
+            )
+        );
+    }
+    // A version with not-yet-allowed permissions opens with its details shown.
+    let show_details = expanded ^ pending_review;
+    let mut row = h_flex()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(
+            div()
+                .min_w(px(0.0))
+                .flex_1()
+                .text_size(px(11.0))
+                .text_color(cx.theme().muted_foreground)
+                .child(summary),
+        );
+    if !managed.is_empty() {
+        let toggle_settings = settings.clone();
+        let toggle_id = plugin_id.to_owned();
+        row = row.child(
+            Button::new(format!("plugin-capability-toggle-{plugin_id}"))
+                .label(i18n.translate(if show_details {
+                    "settings-plugin-capability-collapse"
+                } else {
+                    "settings-plugin-capability-manage"
+                }))
+                .ghost()
+                .compact()
+                .on_click(move |_, _, cx| {
+                    toggle_settings.update(cx, |settings, cx| {
+                        settings.toggle_plugin_capabilities(toggle_id.clone(), cx);
+                    });
+                }),
+        );
+    }
+    let section = v_flex().w_full().gap_2().child(row);
+    if !show_details {
+        return section.into_any_element();
+    }
+
+    let grouped = grouped_capabilities(managed.iter().map(|capability| &capability.descriptor));
+    let mut panel = v_flex()
         .w_full()
         .gap_2()
         .p_2()
@@ -1856,12 +1887,8 @@ fn render_installed_capabilities(view: InstalledCapabilityView<'_>, cx: &App) ->
                 ),
         );
 
-    if pending_review
-        && capabilities
-            .iter()
-            .any(|capability| capability.needs_user_grant() && capability.release_allowed)
-    {
-        section = section.child(
+    if pending_review {
+        panel = panel.child(
             v_flex()
                 .gap_1()
                 .p_2()
@@ -1983,9 +2010,8 @@ fn render_installed_capabilities(view: InstalledCapabilityView<'_>, cx: &App) ->
                                     .text_size(px(9.0))
                                     .text_color(cx.theme().muted_foreground)
                                     .child(format!(
-                                        "{} · {} · {}",
+                                        "{} · {}",
                                         scope_label(&descriptor.scope, i18n),
-                                        sensitivity_label(descriptor.sensitive, i18n),
                                         i18n.translate(status_key)
                                     )),
                             ),
@@ -1993,10 +2019,10 @@ fn render_installed_capabilities(view: InstalledCapabilityView<'_>, cx: &App) ->
                     .child(actions),
             );
         }
-        section = section.child(group);
+        panel = panel.child(group);
     }
 
-    section = section.child(
+    panel = panel.child(
         div()
             .text_size(px(9.0))
             .text_color(cx.theme().muted_foreground)
@@ -2016,7 +2042,7 @@ fn render_installed_capabilities(view: InstalledCapabilityView<'_>, cx: &App) ->
         })
         .collect::<Vec<_>>();
     if denied.is_empty() {
-        section = section.child(
+        panel = panel.child(
             div()
                 .text_size(px(9.0))
                 .text_color(cx.theme().muted_foreground)
@@ -2026,7 +2052,7 @@ fn render_installed_capabilities(view: InstalledCapabilityView<'_>, cx: &App) ->
         let denied_count = denied.len();
         let plugin_name = plugin_name.to_owned();
         let i18n = i18n.clone();
-        section = section.child(
+        panel = panel.child(
             Button::new(format!("plugin-capability-denied-{plugin_id}"))
                 .label(format!(
                     "{} ({denied_count})",
@@ -2045,7 +2071,61 @@ fn render_installed_capabilities(view: InstalledCapabilityView<'_>, cx: &App) ->
                 }),
         );
     }
-    section.into_any_element()
+    section.child(panel).into_any_element()
+}
+
+fn open_remove_plugin_dialog(
+    window: &mut Window,
+    cx: &mut App,
+    port: PluginManagementPort,
+    plugin_id: String,
+    plugin_name: String,
+    i18n: Rc<Localization>,
+) {
+    let title = replace_placeholder(
+        i18n.translate("settings-plugin-remove-title"),
+        "plugin",
+        &plugin_name,
+    );
+    window.open_dialog(cx, move |dialog, _, cx| {
+        dialog
+            .title(title.clone())
+            .close_button(true)
+            .w(px(460.0))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(replace_placeholder(
+                        i18n.translate("settings-plugin-remove-description"),
+                        "plugin",
+                        &plugin_name,
+                    )),
+            )
+            .footer(
+                DialogFooter::new()
+                    .justify_end()
+                    .child(
+                        Button::new("plugin-remove-cancel")
+                            .label(i18n.translate("settings-plugin-remove-cancel"))
+                            .outline()
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("plugin-remove-confirm")
+                            .label(i18n.translate("settings-plugin-remove-confirm"))
+                            .danger()
+                            .on_click({
+                                let port = port.clone();
+                                let plugin_id = plugin_id.clone();
+                                move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    port.remove(plugin_id.clone());
+                                }
+                            }),
+                    ),
+            )
+    });
 }
 
 fn open_denied_capability_dialog(

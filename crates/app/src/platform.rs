@@ -17,8 +17,11 @@ pub use windows::*;
 
 #[cfg(target_os = "windows")]
 mod windows {
+    use std::path::PathBuf;
+
     use gpui::Window;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use tokio::sync::oneshot;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, GetFocus, GetKeyState, GetKeyboardState, SetActiveWindow, SetFocus,
         SetKeyboardState, VK_LMENU, VK_MENU, VK_RMENU,
@@ -257,6 +260,156 @@ mod windows {
     /// (only used by the foreground watch).
     pub fn is_hwnd_visible(hwnd: HWND) -> bool {
         unsafe { IsWindowVisible(hwnd) != 0 }
+    }
+
+    /// Open the native picker for a plugin package. `files` selects a `.zip`;
+    /// otherwise a two-file plugin directory. The dialog is owned by `window`
+    /// and starts in Downloads, then reopens in the last-used folder.
+    ///
+    /// The dialog runs on a dedicated STA thread so the GPUI foreground keeps
+    /// rendering while it is modal.
+    pub fn pick_plugin_package(
+        window: &Window,
+        _cx: &mut gpui::App,
+        files: bool,
+        title: String,
+    ) -> oneshot::Receiver<anyhow::Result<Option<PathBuf>>> {
+        let owner = hwnd(window).map(|hwnd| hwnd as isize);
+        let (sender, receiver) = oneshot::channel();
+        let spawned = std::thread::Builder::new()
+            .name("plugin-package-dialog".into())
+            .spawn(move || {
+                let _ = sender.send(package_dialog::show(owner, files, title));
+            });
+        if let Err(error) = spawned {
+            // The dropped sender makes the caller observe a cancelled pick.
+            tracing::warn!("failed to start the plugin package dialog: {error}");
+        }
+        receiver
+    }
+
+    /// Native Windows file dialog for plugin packages.
+    ///
+    /// GPUI's `prompt_for_paths` cannot set a start folder, so Windows drops it
+    /// in Documents. This dialog starts in Downloads, where downloaded packages
+    /// land, and reopens in the last-used folder under a stable client GUID.
+    mod package_dialog {
+        use std::path::PathBuf;
+
+        use anyhow::Result;
+        use windows::core::{w, GUID, HRESULT, HSTRING};
+        use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+            COINIT_APARTMENTTHREADED,
+        };
+        use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+        use windows::Win32::UI::Shell::{
+            FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
+            FOS_FILEMUSTEXIST, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+        };
+
+        /// Identity under which the shell remembers the last-used folder.
+        const CLIENT_GUID: u128 = 0x5f2b_7c1e_9a4d_4c3b_8e6a_2d7f_1b9c_4a55;
+
+        /// Show the dialog and return `None` when the user cancels.
+        pub(super) fn show(
+            owner: Option<isize>,
+            files: bool,
+            title: String,
+        ) -> Result<Option<PathBuf>> {
+            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+            let result = (|| {
+                let dialog = configure(files, title)?;
+                let owner = owner.map(|hwnd| HWND(hwnd as *mut _));
+                if let Err(error) = unsafe { dialog.Show(owner) } {
+                    if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
+                        return Ok(None);
+                    }
+                    return Err(error.into());
+                }
+                let results = unsafe { dialog.GetResults()? };
+                if unsafe { results.GetCount()? } == 0 {
+                    return Ok(None);
+                }
+                let item = unsafe { results.GetItemAt(0)? };
+                let name = unsafe { item.GetDisplayName(SIGDN_FILESYSPATH)? };
+                let path = unsafe { name.to_string()? };
+                unsafe { CoTaskMemFree(Some(name.0.cast())) };
+                Ok(Some(PathBuf::from(path)))
+            })();
+            unsafe { CoUninitialize() };
+            result
+        }
+
+        /// Create and configure the dialog without showing it. `files` selects
+        /// a `.zip`; otherwise a two-file plugin directory. COM must already be
+        /// initialized on the calling thread.
+        fn configure(files: bool, title: String) -> Result<IFileOpenDialog> {
+            let dialog: IFileOpenDialog =
+                unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)? };
+            let mut options = FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST;
+            if !files {
+                options |= FOS_PICKFOLDERS;
+            }
+            unsafe {
+                dialog.SetOptions(options)?;
+                dialog.SetTitle(&HSTRING::from(title))?;
+                dialog.SetClientGuid(&GUID::from_u128(CLIENT_GUID))?;
+                if let Some(folder) = dirs::download_dir().filter(|folder| folder.is_dir()) {
+                    let folder: IShellItem = SHCreateItemFromParsingName(
+                        &HSTRING::from(folder.display().to_string()),
+                        None,
+                    )?;
+                    dialog.SetDefaultFolder(&folder)?;
+                }
+                if files {
+                    dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
+                        pszName: w!("*.zip"),
+                        pszSpec: w!("*.zip"),
+                    }])?;
+                }
+            }
+            Ok(dialog)
+        }
+
+        #[cfg(test)]
+        mod tests {
+            use super::*;
+
+            /// Configures the real dialog without showing it and runs `check`
+            /// while the object is alive, before the apartment is torn down.
+            fn check_configured_dialog<T>(
+                files: bool,
+                check: impl FnOnce(&IFileOpenDialog) -> Result<T>,
+            ) -> Result<T> {
+                unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+                let result = configure(files, "Install Package".to_owned())
+                    .and_then(|dialog| check(&dialog));
+                unsafe { CoUninitialize() };
+                result
+            }
+
+            #[test]
+            fn zip_dialog_offers_only_zip_files() -> Result<()> {
+                check_configured_dialog(true, |dialog| {
+                    unsafe {
+                        assert!(!dialog.GetOptions()?.contains(FOS_PICKFOLDERS));
+                        // No filter exists unless `configure` installed one.
+                        dialog.SetFileTypeIndex(1)?;
+                    }
+                    Ok(())
+                })
+            }
+
+            #[test]
+            fn folder_dialog_selects_folders_instead_of_files() -> Result<()> {
+                check_configured_dialog(false, |dialog| {
+                    assert!(unsafe { dialog.GetOptions()? }.contains(FOS_PICKFOLDERS));
+                    Ok(())
+                })
+            }
+        }
     }
 
     /// The current foreground (keyboard-focus) window.
@@ -744,10 +897,12 @@ pub use stub::*;
 
 #[cfg(not(target_os = "windows"))]
 mod stub {
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
     use gpui::Window;
+    use tokio::sync::oneshot;
 
     static WINDOW_VISIBLE: AtomicBool = AtomicBool::new(true);
 
@@ -786,6 +941,33 @@ mod stub {
     /// Native titlebar dark-mode forcing is Windows-only; other platforms
     /// already follow the app theme.
     pub fn force_dark_titlebar(_window: &Window) {}
+
+    /// Other platforms use GPUI's generic picker.
+    pub fn pick_plugin_package(
+        _window: &Window,
+        cx: &mut gpui::App,
+        files: bool,
+        _title: String,
+    ) -> oneshot::Receiver<anyhow::Result<Option<PathBuf>>> {
+        use gpui::PathPromptOptions;
+
+        let (sender, receiver) = oneshot::channel();
+        let selected = cx.prompt_for_paths(PathPromptOptions {
+            files,
+            directories: !files,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |_| {
+            let selected = selected
+                .await
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("the system picker closed unexpectedly")))
+                .and_then(|paths| Ok(paths.into_iter().next()));
+            let _ = sender.send(selected);
+        })
+        .detach();
+        receiver
+    }
 
     pub fn focus(_window: &Window) -> bool {
         false

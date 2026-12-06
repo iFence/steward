@@ -441,6 +441,10 @@ Completed acceptance:
   denied until approved; and open plugin processes re-check active grants for
   host calls, filesystem, network, process, and URL operations. Clean-VM
   interaction evidence remains part of P0-4.
+- P0-2 settings simplification (2026-12-05): installed cards show a one-line
+  permission summary, with per-capability Allow/Revoke and recent-denied
+  inspection under Manage; auto-granted declarations are not listed, and
+  marketplace cards show one access line instead of the capability list.
 - P0-3 publisher-onboarding follow-up (2026-11-28): `steward-plugin` now
   supports publisher applications, per-domain DNS TXT challenges, offline-root
   certificate issuance and renewal, release-key recovery, certificate

@@ -13,9 +13,7 @@ use gpui_kit::component::{
 use steward_plugin_contract::LaunchRequest;
 
 use crate::{
-    capability_ui::{
-        capability_label, grouped_capabilities, replace_placeholder, scope_label, sensitivity_label,
-    },
+    capability_ui::{capability_label, grouped_capabilities, replace_placeholder, scope_label},
     i18n::Localization,
     plugin_management::{PluginCapabilitySnapshot, PluginManagementPort},
     state::AppState,
@@ -117,11 +115,7 @@ fn open_consent_dialog(window: &mut gpui::Window, cx: &mut App, input: ConsentDi
                             div()
                                 .text_size(px(10.0))
                                 .text_color(cx.theme().muted_foreground)
-                                .child(format!(
-                                    "{} · {}",
-                                    scope_label(&descriptor.scope, &i18n),
-                                    sensitivity_label(descriptor.sensitive, &i18n)
-                                )),
+                                .child(scope_label(&descriptor.scope, &i18n)),
                         ),
                 );
             }
