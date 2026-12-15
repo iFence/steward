@@ -11,6 +11,7 @@ use gpui::{
 };
 use gpui_kit::component::Root as KitRoot;
 use nsh_platform_gpui::{App as NshApp, Root};
+use tracing::error;
 
 use crate::config::{LAUNCHER_HEIGHT, LAUNCHER_WIDTH};
 use crate::nsh_surface::{new_view, shell_options};
@@ -32,13 +33,28 @@ pub(crate) fn init_common(cx: &mut App) {
 
 pub(crate) fn open_launcher_window(
     cx: &mut App,
-    _state: Rc<RefCell<AppState>>,
+    state: Rc<RefCell<AppState>>,
     services: Arc<AppServices>,
     data_dir: std::path::PathBuf,
-) -> gpui::AnyWindowHandle {
+) {
     let bounds = Bounds::centered(None, size(px(LAUNCHER_WIDTH), px(LAUNCHER_HEIGHT)), cx);
     let show_on_start = std::env::var_os("STEWARD_SHOW_ON_START").is_some();
-    cx.open_window(
+    {
+        let mut state = state.borrow_mut();
+        if state.window.is_some() {
+            return;
+        }
+        if show_on_start {
+            state.reveal_launcher_when_opened = true;
+        }
+        if state.launcher_window_opening {
+            return;
+        }
+        state.launcher_window_opening = true;
+    }
+    let reveal_on_open = state.borrow().reveal_launcher_when_opened;
+    let window_services = services.clone();
+    let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -46,8 +62,8 @@ pub(crate) fn open_launcher_window(
                 ..Default::default()
             }),
             window_background: WindowBackgroundAppearance::Blurred,
-            show: show_on_start,
-            focus: show_on_start,
+            show: show_on_start || reveal_on_open,
+            focus: show_on_start || reveal_on_open,
             kind: WindowKind::PopUp,
             is_resizable: false,
             is_minimizable: false,
@@ -57,7 +73,7 @@ pub(crate) fn open_launcher_window(
             window.set_window_title("Steward");
             #[cfg(target_os = "windows")]
             platform::install_launcher_drag(window);
-            let activation_services = services.clone();
+            let activation_services = window_services.clone();
             let view = cx.new(|cx| {
                 let was_active = std::rc::Rc::new(Cell::new(false));
                 let activation_state = was_active.clone();
@@ -75,7 +91,7 @@ pub(crate) fn open_launcher_window(
                 })
                 .detach();
                 let view = new_view(
-                    shell_options(services.clone(), data_dir.clone()),
+                    shell_options(window_services.clone(), data_dir.clone()),
                     window,
                     cx,
                 );
@@ -90,9 +106,41 @@ pub(crate) fn open_launcher_window(
             // capability consent panics when opening its dialog.
             cx.new(|cx| KitRoot::new(view, window, cx))
         },
-    )
-    .expect("open Steward launcher window")
-    .into()
+    );
+    cx.spawn(async move |cx| match opening.await {
+        Ok(window) => {
+            let handle: gpui::AnyWindowHandle = window.into();
+            let reveal = cx.update(|_| {
+                let mut state = state.borrow_mut();
+                state.launcher_window_opening = false;
+                state.window = Some(handle);
+                std::mem::take(&mut state.reveal_launcher_when_opened)
+            });
+            if reveal {
+                services.request_launcher_reset();
+                let target = handle
+                    .update(cx, |_, window, _| platform::capture(window))
+                    .ok()
+                    .flatten();
+                if let Some(target) = target {
+                    show_launcher_target(target, LAUNCHER_HEIGHT, &services);
+                    cx.update(|cx| cx.activate(true));
+                }
+            }
+        }
+        Err(error) => {
+            cx.update(|_| {
+                let mut state = state.borrow_mut();
+                state.launcher_window_opening = false;
+                state.reveal_launcher_when_opened = false;
+            });
+            error!(
+                error = %format!("{error:#}"),
+                "failed to open Steward launcher window"
+            );
+        }
+    })
+    .detach();
 }
 
 pub(crate) fn open_settings_window(
@@ -100,54 +148,76 @@ pub(crate) fn open_settings_window(
     state: Rc<RefCell<AppState>>,
     services: Arc<AppServices>,
     _data_dir: std::path::PathBuf,
-) -> gpui::AnyWindowHandle {
+) {
     if let Some(handle) = state.borrow().settings_window {
         let _ = handle.update(cx, |_, window, cx| {
             platform::show(window, 760.0, 560.0);
             cx.activate(true);
         });
-        return handle;
+        return;
+    }
+    {
+        let mut state = state.borrow_mut();
+        if state.settings_window_opening {
+            return;
+        }
+        state.settings_window_opening = true;
     }
     let i18n = state.borrow().i18n.clone();
     let title = format!("Steward {}", i18n.translate("app-settings"));
     let window_title = title.clone();
     let bounds = Bounds::centered(None, size(px(760.0), px(560.0)), cx);
-    let handle = cx
-        .open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(720.0), px(480.0))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(title.into()),
-                    ..Default::default()
-                }),
-                show: true,
-                focus: true,
-                is_resizable: true,
-                window_background: WindowBackgroundAppearance::Opaque,
+    let opening = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(720.0), px(480.0))),
+            titlebar: Some(TitlebarOptions {
+                title: Some(title.into()),
                 ..Default::default()
-            },
-            move |window, cx| {
-                window.set_window_title(&window_title);
-                platform::force_dark_titlebar(window);
-                let settings =
-                    cx.new(|cx| StewardSettings::new(window, cx, services.clone(), i18n.clone()));
-                cx.new(|cx| KitRoot::new(settings, window, cx))
-            },
-        )
-        .expect("open Steward settings window");
-    state.borrow_mut().settings_window = Some(handle.into());
-    handle.into()
+            }),
+            show: true,
+            focus: true,
+            is_resizable: true,
+            window_background: WindowBackgroundAppearance::Opaque,
+            ..Default::default()
+        },
+        move |window, cx| {
+            window.set_window_title(&window_title);
+            platform::force_dark_titlebar(window);
+            let settings =
+                cx.new(|cx| StewardSettings::new(window, cx, services.clone(), i18n.clone()));
+            cx.new(|cx| KitRoot::new(settings, window, cx))
+        },
+    );
+    cx.spawn(async move |cx| match opening.await {
+        Ok(window) => {
+            let handle: gpui::AnyWindowHandle = window.into();
+            cx.update(|_| {
+                let mut state = state.borrow_mut();
+                state.settings_window_opening = false;
+                state.settings_window = Some(handle);
+            });
+            let _ = handle.update(cx, |_, window, cx| {
+                platform::show(window, 760.0, 560.0);
+                cx.activate(true);
+            });
+        }
+        Err(error) => {
+            cx.update(|_| {
+                let mut state = state.borrow_mut();
+                state.settings_window_opening = false;
+            });
+            error!(
+                error = %format!("{error:#}"),
+                "failed to open Steward settings window"
+            );
+        }
+    })
+    .detach();
 }
 
 pub(crate) fn hide_window(window: &mut Window, _cx: &mut App) {
     platform::hide(window);
-}
-
-pub(crate) fn show_launcher(window: &Window, height: f32, services: &AppServices) {
-    if let Some(target) = platform::capture(window) {
-        show_launcher_target(target, height, services);
-    }
 }
 
 pub(crate) fn show_launcher_target(

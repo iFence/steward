@@ -55,13 +55,18 @@ application runtime:
 1. Steward's launcher is an NSH Rust root rendered by `nsh-platform-gpui`;
    the settings window is a GPUI Kit view with `Root` and `Settings`.
 2. The product uses GPUI Fast directly and pins:
-   - `gpui-fast = =0.1.20`
-   - `gpui-fast-platform = =0.1.20`
-   - `gpui-kit = =0.12.0` with its `gpui-fast` feature, so NSH and the
-     settings components share one GPUI backend.
-3. NSH crates are pinned to published version `0.8.0`. GPUI Fast `0.1.20`,
-   GPUI Kit `0.12.0`, and NSH `0.8.0` are upgraded together without a
-   compatibility patch.
+   - `gpui-fast = =0.1.22`
+   - `gpui-fast-platform = =0.1.22`
+   - `gpui-kit = =0.13.0` with default features disabled and its `gpui-fast`
+     backend explicitly selected, so NSH and the settings components share one
+     GPUI backend.
+3. NSH crates are pinned to published version `0.9.0`. GPUI Fast `0.1.22`,
+   GPUI Kit `0.13.0`, and NSH `0.9.0` are upgraded together without a
+   compatibility patch. GPUI Fast `0.1.23` and GPUI Kit `1.0.0` are newer
+   standalone releases, but published `nsh-platform-gpui 0.9.0` locks GPUI
+   Fast `0.1.22` and does not compile with `0.1.23`, while GPUI Kit `1.0.0`
+   requires `0.1.23`. Keep the exact compatible set until NSH publishes a
+   matching release.
 4. Each plugin command opens one isolated plugin-host presentation. Schema-v3
    commands select `windowed` or `embedded`; embedded uses a managed frameless
    hosted surface without moving the VM into the shell. A second command for
@@ -306,6 +311,28 @@ Evidence:
   the existing Windows process-tree fixture still failed before creating its
   descendant marker. `cargo test --workspace --exclude steward-app` passed all
   127 tests in the remaining crates.
+- Dependency refresh (2026-12-15): NSH crates and CLI moved from `0.8.0` to
+  `0.9.0`, GPUI Fast and its platform crate moved from `0.1.20` to `0.1.22`,
+  and GPUI Kit moved from `0.12.0` to `0.13.0`. GPUI Fast `0.1.23` and GPUI
+  Kit `1.0.0` are published, but cannot be paired with NSH `0.9.0`:
+  `nsh-platform-gpui 0.9.0` locks GPUI Fast `0.1.22` and its event/font code
+  does not compile with the `0.1.23` API, while GPUI Kit `1.0.0` requires GPUI
+  Fast `0.1.23`. The workspace therefore keeps the latest compatible set and
+  disables GPUI Kit's default features so only its `gpui-fast` backend is
+  enabled; the dependency graph contains one copy each of `gpui-fast` and
+  `nsh-platform-gpui` and no standalone `gpui` copy.
+- The NSH 0.9.0 refresh renames `virtual_list` to `list`. GPUI Fast 0.1.22
+  makes `open_window` asynchronous and returns a `Task`, so the launcher,
+  settings window, and plugin host window now track pending opens and install
+  their handles on the main thread after the open task resolves.
+- NSH 0.9.0 validation passed with `cargo fmt --all --check`,
+  `cargo clippy --workspace --all-targets -- -D warnings`, and
+  `cargo test --workspace` (264 passed, 2 intentionally ignored). The isolated
+  NSH 0.9.0 CLI passed `pnpm typecheck`, release builds for all seven official
+  plugins, and `nsh test` for Calendar (17), Clipboard History (4), Git
+  Repositories (2), Local Files (1), Network Check (2), Secret Notes (1), and
+  UI Showcase (4), for 31 tests total. `pnpm lint`, `pnpm format:check`,
+  `pnpm contract:check`, `pnpm sdk:pack`, and `pnpm test:contract` also passed.
 
 ### NSH-2: Steward shell
 

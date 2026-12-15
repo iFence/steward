@@ -571,18 +571,10 @@ pub(crate) fn show_launcher(cx: &mut AsyncApp, state: &Rc<RefCell<AppState>>) {
         let state = state.borrow();
         (state.services.clone(), state.data_dir.clone())
     };
-    let handle = cx.update(|cx| {
-        crate::window::open_launcher_window(cx, state.clone(), services.clone(), data_dir)
+    state.borrow_mut().reveal_launcher_when_opened = true;
+    cx.update(|cx| {
+        crate::window::open_launcher_window(cx, state.clone(), services, data_dir);
     });
-    services.request_launcher_reset();
-    state.borrow_mut().window = Some(handle);
-    let target = handle
-        .update(cx, |_, window, _| crate::platform::capture(window))
-        .ok()
-        .flatten();
-    if let Some(target) = target {
-        reveal_launcher(cx, state, target, crate::config::LAUNCHER_HEIGHT, &services);
-    }
 }
 
 fn reveal_launcher(

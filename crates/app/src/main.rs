@@ -200,8 +200,11 @@ fn main() {
         data_dir: data_dir.clone(),
         services: services.clone(),
         window: None,
+        launcher_window_opening: false,
+        reveal_launcher_when_opened: false,
         launcher_height: config::LAUNCHER_HEIGHT,
         settings_window: None,
+        settings_window_opening: false,
         storage,
         i18n: i18n.clone(),
         search,
@@ -231,9 +234,7 @@ fn main() {
             settings::init_ui(cx, &services.accent());
             window::init_common(cx);
             nsh_platform_gpui::set_ui_sets(vec![nsh_base::registry()]);
-            let handle =
-                window::open_launcher_window(cx, state.clone(), services.clone(), data_dir.clone());
-            state.borrow_mut().window = Some(handle);
+            window::open_launcher_window(cx, state.clone(), services.clone(), data_dir.clone());
             let hotkey_state = state.clone();
             let hotkey_services = services.clone();
             cx.intercept_keystrokes(move |event, window, cx| {
@@ -255,12 +256,6 @@ fn main() {
             .detach();
             if std::env::var_os("STEWARD_SHOW_SETTINGS").is_some() {
                 window::open_settings_window(cx, state.clone(), services.clone(), data_dir.clone());
-            }
-            if std::env::var_os("STEWARD_SHOW_ON_START").is_some() {
-                let _ = handle.update(cx, |_, window, cx| {
-                    window::show_launcher(window, config::LAUNCHER_HEIGHT, &services);
-                    cx.activate(true);
-                });
             }
 
             match tray::setup_tray(&i18n) {

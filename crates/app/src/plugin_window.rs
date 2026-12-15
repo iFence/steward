@@ -1729,196 +1729,165 @@ fn run_child_window(
                 let first_frame_reported = Arc::new(AtomicBool::new(false));
                 let escape_requested = Arc::new(AtomicBool::new(false));
                 let request = initial.clone();
-                let handle = cx
-                    .open_window(
-                        WindowOptions {
-                            window_bounds: Some(WindowBounds::Windowed(bounds)),
-                            titlebar: Some(TitlebarOptions {
-                                title: Some(title.clone().into()),
-                                appears_transparent: embedded,
-                                ..Default::default()
-                            }),
-                            is_resizable: !embedded,
-                            is_minimizable: !embedded,
-                            window_min_size: (!embedded).then_some(size(
-                                px(PLUGIN_WINDOW_MIN_WIDTH),
-                                px(PLUGIN_WINDOW_MIN_HEIGHT),
-                            )),
-                            kind: if embedded {
-                                WindowKind::PopUp
-                            } else {
-                                WindowKind::Normal
-                            },
-                            show: !embedded,
-                            focus: !embedded,
+                let opening = cx.open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        titlebar: Some(TitlebarOptions {
+                            title: Some(title.clone().into()),
+                            appears_transparent: embedded,
                             ..Default::default()
+                        }),
+                        is_resizable: !embedded,
+                        is_minimizable: !embedded,
+                        window_min_size: (!embedded).then_some(size(
+                            px(PLUGIN_WINDOW_MIN_WIDTH),
+                            px(PLUGIN_WINDOW_MIN_HEIGHT),
+                        )),
+                        kind: if embedded {
+                            WindowKind::PopUp
+                        } else {
+                            WindowKind::Normal
                         },
-                        {
-                            let host = host.clone();
-                            let events = events.clone();
-                            let fatal_error = fatal_error.clone();
-                            let healthy = healthy.clone();
-                            let first_frame_reported = first_frame_reported.clone();
-                            let escape_requested = escape_requested.clone();
-                            move |window, cx| {
-                                let app = cx.new(|cx| {
-                                    let options = AppOptions {
-                                        app_id,
-                                        title: plugin_id.clone(),
-                                        data_dir: Some(
-                                            nsh_data_dir.clone().join(&request.plugin_id),
-                                        ),
-                                        // Steward owns the GPUI window. Let NSH
-                                        // mount the bundle root inside this AppView
-                                        // instead of opening an implicit second
-                                        // desktop window that has no host content.
-                                        inline_root: true,
-                                        limits: plugin_limits(),
-                                        host: host.clone(),
-                                        ..AppOptions::default()
-                                    };
-                                    let view = new_view(options, window, cx);
-                                    view.on_app_error({
-                                        let events = events.clone();
-                                        let fatal_error = fatal_error.clone();
-                                        let healthy = healthy.clone();
-                                        let request = request.clone();
-                                        move |error| {
-                                            tracing::error!(
-                                                plugin_id = %request.plugin_id,
-                                                error = %error,
-                                                fatal = error.is_fatal(),
-                                                "plugin application error"
-                                            );
-                                            if error.is_fatal() {
-                                                let message = error.to_string();
-                                                if let Ok(mut fatal) = fatal_error.lock() {
-                                                    if fatal.is_none() {
-                                                        *fatal = Some(message.clone());
-                                                        events.failed(
-                                                            session_id,
-                                                            if healthy.load(Ordering::Relaxed) {
-                                                                PluginErrorCode::RuntimeError
-                                                            } else {
-                                                                PluginErrorCode::FirstFrameFailed
-                                                            },
-                                                            message,
-                                                        );
-                                                    }
+                        show: !embedded,
+                        focus: !embedded,
+                        ..Default::default()
+                    },
+                    {
+                        let host = host.clone();
+                        let events = events.clone();
+                        let fatal_error = fatal_error.clone();
+                        let healthy = healthy.clone();
+                        let first_frame_reported = first_frame_reported.clone();
+                        let escape_requested = escape_requested.clone();
+                        move |window, cx| {
+                            let app = cx.new(|cx| {
+                                let options = AppOptions {
+                                    app_id,
+                                    title: plugin_id.clone(),
+                                    data_dir: Some(nsh_data_dir.clone().join(&request.plugin_id)),
+                                    // Steward owns the GPUI window. Let NSH
+                                    // mount the bundle root inside this AppView
+                                    // instead of opening an implicit second
+                                    // desktop window that has no host content.
+                                    inline_root: true,
+                                    limits: plugin_limits(),
+                                    host: host.clone(),
+                                    ..AppOptions::default()
+                                };
+                                let view = new_view(options, window, cx);
+                                view.on_app_error({
+                                    let events = events.clone();
+                                    let fatal_error = fatal_error.clone();
+                                    let healthy = healthy.clone();
+                                    let request = request.clone();
+                                    move |error| {
+                                        tracing::error!(
+                                            plugin_id = %request.plugin_id,
+                                            error = %error,
+                                            fatal = error.is_fatal(),
+                                            "plugin application error"
+                                        );
+                                        if error.is_fatal() {
+                                            let message = error.to_string();
+                                            if let Ok(mut fatal) = fatal_error.lock() {
+                                                if fatal.is_none() {
+                                                    *fatal = Some(message.clone());
+                                                    events.failed(
+                                                        session_id,
+                                                        if healthy.load(Ordering::Relaxed) {
+                                                            PluginErrorCode::RuntimeError
+                                                        } else {
+                                                            PluginErrorCode::FirstFrameFailed
+                                                        },
+                                                        message,
+                                                    );
                                                 }
                                             }
                                         }
-                                    });
-                                    view.run_package(&package);
-                                    view.focus_handle(cx).focus(window, cx);
-                                    let _ = host.send(
+                                    }
+                                });
+                                view.run_package(&package);
+                                view.focus_handle(cx).focus(window, cx);
+                                let _ = host.send(
+                                    "steward.visibility",
+                                    serde_json::json!({ "visible": true }),
+                                );
+                                let visibility_host = host.clone();
+                                let visibility_events = events.clone();
+                                cx.observe_window_activation(window, move |_, window, _| {
+                                    let visible = window.is_window_active();
+                                    let _ = visibility_host.send(
                                         "steward.visibility",
-                                        serde_json::json!({ "visible": true }),
+                                        serde_json::json!({ "visible": visible }),
                                     );
-                                    let visibility_host = host.clone();
-                                    let visibility_events = events.clone();
-                                    cx.observe_window_activation(window, move |_, window, _| {
-                                        let visible = window.is_window_active();
-                                        let _ = visibility_host.send(
-                                            "steward.visibility",
-                                            serde_json::json!({ "visible": visible }),
-                                        );
-                                        visibility_events.presentation(
-                                            session_id,
-                                            PluginPresentationEvent::VisibilityChanged { visible },
-                                        );
-                                    })
-                                    .detach();
-                                    view
-                                });
-                                cx.new(|_| PluginFrameView {
-                                    app,
-                                    session_id,
-                                    events: events.clone(),
-                                    embedded,
-                                    escape_requested: escape_requested.clone(),
-                                    fatal_error: fatal_error.clone(),
-                                    first_frame_reported: first_frame_reported.clone(),
-                                    healthy: healthy.clone(),
+                                    visibility_events.presentation(
+                                        session_id,
+                                        PluginPresentationEvent::VisibilityChanged { visible },
+                                    );
                                 })
-                            }
-                        },
-                    )
-                    .expect("open plugin window");
-
-                if embedded {
-                    let shown = handle.update(cx, |_, window, _| {
-                        crate::platform::show(window, width, height)
-                    });
-                    if shown.is_ok() {
-                        cx.activate(true);
-                    }
-                    let close_events = events.clone();
-                    cx.on_window_closed(move |_, _| {
-                        close_events
-                            .presentation_and_flush(session_id, PluginPresentationEvent::Close);
-                    })
-                    .detach();
-                }
-
-                let timeout_events = events.clone();
-                let timeout_first_frame = first_frame_reported.clone();
-                let timeout_fatal = fatal_error.clone();
-                cx.spawn(async move |cx| {
-                    cx.background_executor().timer(FIRST_FRAME_TIMEOUT).await;
-                    if !timeout_first_frame.load(Ordering::Acquire)
-                        && timeout_fatal
-                            .lock()
-                            .map(|fatal| fatal.is_none())
-                            .unwrap_or(false)
-                    {
-                        timeout_events.failed(
-                            session_id,
-                            PluginErrorCode::FirstFrameFailed,
-                            "plugin did not render its first frame within 2 seconds",
-                        );
-                    }
-                })
-                .detach();
-
-                let control_host = host.clone();
-                let control_confirmations = ui_pending_confirmations.clone();
-                let control_executions = ui_pending_executions.clone();
-                let control_events = events.clone();
-                cx.spawn(async move |cx| loop {
-                    if embedded && escape_requested.swap(false, Ordering::AcqRel) {
-                        control_events
-                            .presentation_and_flush(session_id, PluginPresentationEvent::Back);
-                        let _ = handle.update(cx, |_, window, _| {
-                            window.remove_window();
-                        });
-                        cx.update(|cx| cx.quit());
-                        return;
-                    }
-                    while let Ok(command) = control_rx.try_recv() {
-                        match command.action {
-                            PluginProcessAction::Command { command, input } => {
-                                let _ = control_host.send(
-                                    "steward.command",
-                                    serde_json::json!({
-                                        "command": command,
-                                        "input": input,
-                                    }),
-                                );
-                            }
-                            PluginProcessAction::Theme { accent, dark } => {
-                                let _ = control_host.send(
-                                    "steward.theme",
-                                    serde_json::json!({ "accent": accent, "dark": dark }),
-                                );
-                            }
-                            PluginProcessAction::Focus => {
-                                let _ = handle.update(cx, |_, window, _| {
-                                    crate::platform::show(window, width, height);
-                                });
+                                .detach();
+                                view
+                            });
+                            cx.new(|_| PluginFrameView {
+                                app,
+                                session_id,
+                                events: events.clone(),
+                                embedded,
+                                escape_requested: escape_requested.clone(),
+                                fatal_error: fatal_error.clone(),
+                                first_frame_reported: first_frame_reported.clone(),
+                                healthy: healthy.clone(),
+                            })
+                        }
+                    },
+                );
+                cx.spawn(async move |cx| match opening.await {
+                    Ok(handle) => {
+                        if embedded {
+                            let shown = handle.update(cx, |_, window, _| {
+                                crate::platform::show(window, width, height)
+                            });
+                            if shown.is_ok() {
                                 cx.update(|cx| cx.activate(true));
                             }
-                            PluginProcessAction::Back => {
+                            let close_events = events.clone();
+                            cx.update(|cx| {
+                                cx.on_window_closed(move |_, _| {
+                                    close_events.presentation_and_flush(
+                                        session_id,
+                                        PluginPresentationEvent::Close,
+                                    );
+                                })
+                                .detach();
+                            });
+                        }
+
+                        let timeout_events = events.clone();
+                        let timeout_first_frame = first_frame_reported.clone();
+                        let timeout_fatal = fatal_error.clone();
+                        cx.spawn(async move |cx| {
+                            cx.background_executor().timer(FIRST_FRAME_TIMEOUT).await;
+                            if !timeout_first_frame.load(Ordering::Acquire)
+                                && timeout_fatal
+                                    .lock()
+                                    .map(|fatal| fatal.is_none())
+                                    .unwrap_or(false)
+                            {
+                                timeout_events.failed(
+                                    session_id,
+                                    PluginErrorCode::FirstFrameFailed,
+                                    "plugin did not render its first frame within 2 seconds",
+                                );
+                            }
+                        })
+                        .detach();
+
+                        let control_host = host.clone();
+                        let control_confirmations = ui_pending_confirmations.clone();
+                        let control_executions = ui_pending_executions.clone();
+                        let control_events = events.clone();
+                        cx.spawn(async move |cx| loop {
+                            if embedded && escape_requested.swap(false, Ordering::AcqRel) {
                                 control_events.presentation_and_flush(
                                     session_id,
                                     PluginPresentationEvent::Back,
@@ -1929,107 +1898,155 @@ fn run_child_window(
                                 cx.update(|cx| cx.quit());
                                 return;
                             }
-                            PluginProcessAction::Close => {
-                                control_events.presentation_and_flush(
-                                    session_id,
-                                    PluginPresentationEvent::Close,
-                                );
-                                let _ = handle.update(cx, |_, window, _| {
-                                    window.remove_window();
-                                });
-                                cx.update(|cx| cx.quit());
-                                return;
-                            }
-                            PluginProcessAction::SetTitle { title } => {
-                                let _ = handle.update(cx, |_, window, _| {
-                                    window.set_window_title(&title);
-                                });
-                                control_events.presentation(
-                                    session_id,
-                                    PluginPresentationEvent::TitleChanged { title },
-                                );
-                            }
-                            PluginProcessAction::ResolveConfirmation { id, confirmed } => {
-                                if let Ok(mut pending) = control_confirmations.lock() {
-                                    if let Some(reply) = pending.remove(&id) {
-                                        if confirmed {
-                                            reply.resolve(serde_json::json!({ "confirmed": true }));
-                                        } else {
-                                            reply.reject_code(
-                                                HostErrorCode::ConfirmationDenied,
-                                                "confirmation denied",
-                                            );
+                            while let Ok(command) = control_rx.try_recv() {
+                                match command.action {
+                                    PluginProcessAction::Command { command, input } => {
+                                        let _ = control_host.send(
+                                            "steward.command",
+                                            serde_json::json!({
+                                                "command": command,
+                                                "input": input,
+                                            }),
+                                        );
+                                    }
+                                    PluginProcessAction::Theme { accent, dark } => {
+                                        let _ = control_host.send(
+                                            "steward.theme",
+                                            serde_json::json!({ "accent": accent, "dark": dark }),
+                                        );
+                                    }
+                                    PluginProcessAction::Focus => {
+                                        let _ = handle.update(cx, |_, window, _| {
+                                            crate::platform::show(window, width, height);
+                                        });
+                                        cx.update(|cx| cx.activate(true));
+                                    }
+                                    PluginProcessAction::Back => {
+                                        control_events.presentation_and_flush(
+                                            session_id,
+                                            PluginPresentationEvent::Back,
+                                        );
+                                        let _ = handle.update(cx, |_, window, _| {
+                                            window.remove_window();
+                                        });
+                                        cx.update(|cx| cx.quit());
+                                        return;
+                                    }
+                                    PluginProcessAction::Close => {
+                                        control_events.presentation_and_flush(
+                                            session_id,
+                                            PluginPresentationEvent::Close,
+                                        );
+                                        let _ = handle.update(cx, |_, window, _| {
+                                            window.remove_window();
+                                        });
+                                        cx.update(|cx| cx.quit());
+                                        return;
+                                    }
+                                    PluginProcessAction::SetTitle { title } => {
+                                        let _ = handle.update(cx, |_, window, _| {
+                                            window.set_window_title(&title);
+                                        });
+                                        control_events.presentation(
+                                            session_id,
+                                            PluginPresentationEvent::TitleChanged { title },
+                                        );
+                                    }
+                                    PluginProcessAction::ResolveConfirmation { id, confirmed } => {
+                                        if let Ok(mut pending) = control_confirmations.lock() {
+                                            if let Some(reply) = pending.remove(&id) {
+                                                if confirmed {
+                                                    reply.resolve(
+                                                        serde_json::json!({ "confirmed": true }),
+                                                    );
+                                                } else {
+                                                    reply.reject_code(
+                                                        HostErrorCode::ConfirmationDenied,
+                                                        "confirmation denied",
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+                                    PluginProcessAction::ResolveExecution {
+                                        request_id,
+                                        result,
+                                    } => {
+                                        if let Ok(mut pending) = control_executions.lock() {
+                                            if let Some(reply) = pending.remove(&request_id) {
+                                                resolve_execution_reply(reply, result);
+                                            }
                                         }
                                     }
                                 }
                             }
-                            PluginProcessAction::ResolveExecution { request_id, result } => {
-                                if let Ok(mut pending) = control_executions.lock() {
-                                    if let Some(reply) = pending.remove(&request_id) {
-                                        resolve_execution_reply(reply, result);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    cx.background_executor()
-                        .timer(Duration::from_millis(20))
-                        .await;
-                })
-                .detach();
+                            cx.background_executor()
+                                .timer(Duration::from_millis(20))
+                                .await;
+                        })
+                        .detach();
 
-                let picker_files = files.clone();
-                cx.spawn(async move |cx| loop {
-                    while let Ok(request) = picker_rx.try_recv() {
-                        let files = picker_files.clone();
-                        let paths = cx.update(|cx| {
-                            cx.prompt_for_paths(PathPromptOptions {
-                                files: request.mode.selects_files(),
-                                directories: !request.mode.selects_files(),
-                                multiple: false,
-                                prompt: Some("Select".into()),
-                            })
-                        });
-                        cx.spawn(async move |_| {
-                            let selected = match paths.await {
-                                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                                Ok(Ok(None)) => None,
-                                Ok(Err(error)) => {
-                                    request.reply.reject_code(
-                                        HostErrorCode::HostFailure,
-                                        format!("open the system picker: {error}"),
-                                    );
-                                    return;
-                                }
-                                Err(_) => {
-                                    request.reply.reject_code(
-                                        HostErrorCode::HostFailure,
-                                        "the system picker closed unexpectedly",
-                                    );
-                                    return;
-                                }
-                            };
-                            let Some(selected) = selected else {
-                                request.reply.reject_code(
-                                    HostErrorCode::Cancelled,
-                                    "path selection was cancelled",
-                                );
-                                return;
-                            };
-                            match files.picker_grant(&selected, request.mode) {
-                                Ok(path) => request.reply.resolve(serde_json::json!({
-                                    "path": display_path(&path),
-                                })),
-                                Err(error) => {
-                                    request.reply.reject_host_error(error.into_host_error())
-                                }
+                        let picker_files = files.clone();
+                        cx.spawn(async move |cx| loop {
+                            while let Ok(request) = picker_rx.try_recv() {
+                                let files = picker_files.clone();
+                                let paths = cx.update(|cx| {
+                                    cx.prompt_for_paths(PathPromptOptions {
+                                        files: request.mode.selects_files(),
+                                        directories: !request.mode.selects_files(),
+                                        multiple: false,
+                                        prompt: Some("Select".into()),
+                                    })
+                                });
+                                cx.spawn(async move |_| {
+                                    let selected = match paths.await {
+                                        Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                                        Ok(Ok(None)) => None,
+                                        Ok(Err(error)) => {
+                                            request.reply.reject_code(
+                                                HostErrorCode::HostFailure,
+                                                format!("open the system picker: {error}"),
+                                            );
+                                            return;
+                                        }
+                                        Err(_) => {
+                                            request.reply.reject_code(
+                                                HostErrorCode::HostFailure,
+                                                "the system picker closed unexpectedly",
+                                            );
+                                            return;
+                                        }
+                                    };
+                                    let Some(selected) = selected else {
+                                        request.reply.reject_code(
+                                            HostErrorCode::Cancelled,
+                                            "path selection was cancelled",
+                                        );
+                                        return;
+                                    };
+                                    match files.picker_grant(&selected, request.mode) {
+                                        Ok(path) => request.reply.resolve(serde_json::json!({
+                                            "path": display_path(&path),
+                                        })),
+                                        Err(error) => {
+                                            request.reply.reject_host_error(error.into_host_error())
+                                        }
+                                    }
+                                })
+                                .detach();
                             }
+                            cx.background_executor()
+                                .timer(Duration::from_millis(20))
+                                .await;
                         })
                         .detach();
                     }
-                    cx.background_executor()
-                        .timer(Duration::from_millis(20))
-                        .await;
+                    Err(error) => {
+                        let message = format!("open plugin window: {error:#}");
+                        tracing::error!(error = %message, "failed to open plugin window");
+                        events.failed(session_id, PluginErrorCode::HostFailure, message);
+                        cx.update(|cx| cx.quit());
+                    }
                 })
                 .detach();
             }

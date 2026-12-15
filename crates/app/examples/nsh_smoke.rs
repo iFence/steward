@@ -36,7 +36,7 @@ fn main() {
                 })
             },
         )
-        .expect("open NSH smoke window");
+        .detach();
     });
 }
 

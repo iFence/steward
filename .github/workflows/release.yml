@@ -121,7 +121,7 @@ jobs:
           cache: pnpm
 
       - name: Install pinned NSH CLI
-        run: cargo install --locked nsh-cli --version 0.8.0
+        run: cargo install --locked nsh-cli --version 0.9.0
 
       - name: install
         run: pnpm install --frozen-lockfile

@@ -57,7 +57,7 @@ pub fn result_list(
     on_activate: impl Fn(usize) + Clone + 'static,
 ) -> impl IntoElement {
     let count = move || rows.with(Vec::len);
-    virtual_list(count, move |at| {
+    list(count, move |at| {
         // A virtual-list cell is reused for another row when the list scrolls.
         // Read Position::index inside each reactive binding so the row data and
         // selection highlight follow the cell's current index.
