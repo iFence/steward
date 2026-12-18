@@ -10,8 +10,8 @@ Conventions:
 
 ## Unreleased
 
-- **Dependency update**: Steward now uses Native Shell `0.9.0`, GPUI Fast
-  `0.1.22`, GPUI Kit `0.13.0`, and Rust `1.100.0`.
+- **Dependency update**: Steward now uses Native Shell `0.10.1`, GPUI Fast
+  `0.1.23`, GPUI Kit `1.0.0`, and Rust `1.100.0`.
 - **Launcher actions**: The result action popup now provides working file
   location, copy path, and Properties commands. Incomplete application-window,
   recent-file, and alternate-user entries are hidden until they are implemented.

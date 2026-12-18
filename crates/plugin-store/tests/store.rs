@@ -60,25 +60,17 @@ impl Signer {
         build: u64,
         capabilities: serde_json::Value,
     ) -> Vec<u8> {
-        build_package(
-            &Contents {
-                app: nsh_package::App {
-                    id: self.plugin_id.clone(),
-                    name: "Test Plugin".into(),
-                    version: version.into(),
-                    build,
-                },
-                capabilities: Some(capabilities),
-                source: "mount(() => null);".into(),
-                bytecode: None,
-                source_map: None,
-                assets: Vec::new(),
-                min_runtime: None,
+        let contents = Contents::new(
+            nsh_package::App {
+                id: self.plugin_id.clone(),
+                name: "Test Plugin".into(),
+                version: version.into(),
+                build,
             },
-            release,
-            certificate,
+            "mount(() => null);",
         )
-        .unwrap()
+        .capabilities(capabilities);
+        build_package(&contents, release, certificate).unwrap()
     }
 
     fn zip(&self, directory: &Path, version: &str, build: u64) -> PathBuf {

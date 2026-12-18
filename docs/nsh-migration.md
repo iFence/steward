@@ -55,18 +55,16 @@ application runtime:
 1. Steward's launcher is an NSH Rust root rendered by `nsh-platform-gpui`;
    the settings window is a GPUI Kit view with `Root` and `Settings`.
 2. The product uses GPUI Fast directly and pins:
-   - `gpui-fast = =0.1.22`
-   - `gpui-fast-platform = =0.1.22`
-   - `gpui-kit = =0.13.0` with default features disabled and its `gpui-fast`
+   - `gpui-fast = =0.1.23`
+   - `gpui-fast-platform = =0.1.23`
+   - `gpui-kit = =1.0.0` with default features disabled and its `gpui-fast`
      backend explicitly selected, so NSH and the settings components share one
      GPUI backend.
-3. NSH crates are pinned to published version `0.9.0`. GPUI Fast `0.1.22`,
-   GPUI Kit `0.13.0`, and NSH `0.9.0` are upgraded together without a
-   compatibility patch. GPUI Fast `0.1.23` and GPUI Kit `1.0.0` are newer
-   standalone releases, but published `nsh-platform-gpui 0.9.0` locks GPUI
-   Fast `0.1.22` and does not compile with `0.1.23`, while GPUI Kit `1.0.0`
-   requires `0.1.23`. Keep the exact compatible set until NSH publishes a
-   matching release.
+3. NSH crates are pinned to published version `0.10.1`. GPUI Fast `0.1.23`,
+   GPUI Kit `1.0.0`, and NSH `0.10.1` are upgraded together without a
+   compatibility patch. `nsh-platform-gpui 0.10.1` requires GPUI Fast
+   `0.1.23`, and GPUI Kit `1.0.0` targets the same backend. Keep the exact
+   compatible set.
 4. Each plugin command opens one isolated plugin-host presentation. Schema-v3
    commands select `windowed` or `embedded`; embedded uses a managed frameless
    hosted surface without moving the VM into the shell. A second command for
@@ -333,6 +331,25 @@ Evidence:
   Repositories (2), Local Files (1), Network Check (2), Secret Notes (1), and
   UI Showcase (4), for 31 tests total. `pnpm lint`, `pnpm format:check`,
   `pnpm contract:check`, `pnpm sdk:pack`, and `pnpm test:contract` also passed.
+- Dependency refresh (2026-12-18): NSH crates and CLI moved from `0.9.0` to
+  `0.10.1`, GPUI Fast and its platform crate from `0.1.22` to `0.1.23`, and
+  GPUI Kit from `0.13.0` to `1.0.0`. `nsh-platform-gpui 0.10.1` requires GPUI
+  Fast `0.1.23`, and GPUI Kit `1.0.0` targets the same backend. The dependency
+  graph contains one copy each of `gpui-fast` and `nsh-platform-gpui` and no
+  standalone `gpui` copy.
+- NSH 0.10.1 requires a `HostProfile` when verifying a package. Package
+  inspection and plugin-host verification now derive that profile from the
+  same `nsh_base::registry()` that the launcher and plugin windows register.
+  Test package construction uses `Contents::new` because `Contents` is no
+  longer exhaustively constructible from outside `nsh-package`.
+- NSH 0.10.1 validation passed with `cargo check --workspace --all-targets`,
+  `cargo fmt --all --check`,
+  `cargo clippy --workspace --all-targets -- -D warnings`, and
+  `cargo test --workspace` (264 passed, 2 intentionally ignored).
+  `pnpm contract:check`, `pnpm sdk:pack`, and `pnpm test:contract` also passed.
+  The official-plugin `nsh test` and release-build rerun with the 0.10.1 CLI
+  remains to be run when Cargo's package cache is no longer held by another
+  process; CI now installs the pinned 0.10.1 CLI.
 
 ### NSH-2: Steward shell
 

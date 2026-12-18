@@ -2,9 +2,9 @@
 
 Steward includes and links the following Apache-2.0 projects:
 
-- Native Shell (`longbridge/nsh`), pinned at version 0.9.0
+- Native Shell (`longbridge/nsh`), pinned at version 0.10.1
 - Native Shell's required dependencies, including `gpui-fast` and
-  `gpui-fast-platform` 0.1.22, and `gpui-kit` 0.13.0
+  `gpui-fast-platform` 0.1.23, and `gpui-kit` 1.0.0
 
 The Apache License 2.0 text is distributed with the application at
 `assets/licenses/Apache-2.0.txt`.

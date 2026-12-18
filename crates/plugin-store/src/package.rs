@@ -163,7 +163,9 @@ pub(crate) fn inspect_bytes(
                 nsh_package::PublicKey::from_base64(root.trim()).context("parse NSH trust root")?;
             store.add_root(key);
         }
-        match nsh_engine::verify_package(&store, bytes, &config.data_dir.join("nsh-assets")) {
+        let host = nsh_engine::host_profile(&[nsh_base::registry()]);
+        match nsh_engine::verify_package(&store, bytes, &config.data_dir.join("nsh-assets"), &host)
+        {
             Ok(package) => {
                 trusted = true;
                 trust_error = None;

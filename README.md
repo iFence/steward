@@ -65,7 +65,7 @@ Prerequisites:
 Install the matching NSH CLI:
 
 ```powershell
-cargo install --locked --version 0.9.0 nsh-cli
+cargo install --locked --version 0.10.1 nsh-cli
 ```
 
 Build and run:

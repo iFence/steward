@@ -55,5 +55,6 @@ pub(crate) fn verify_with_roots(
         let key = PublicKey::from_base64(root).map_err(|error| error.to_string())?;
         store.add_root(key);
     }
-    verify_package(&store, bytes, &data_dir.join("nsh-assets"))
+    let host = nsh_engine::host_profile(&[nsh_base::registry()]);
+    verify_package(&store, bytes, &data_dir.join("nsh-assets"), &host)
 }

@@ -63,7 +63,7 @@ steward/
 安装匹配版本的 NSH CLI：
 
 ```powershell
-cargo install --locked --version 0.9.0 nsh-cli
+cargo install --locked --version 0.10.1 nsh-cli
 ```
 
 构建与运行：

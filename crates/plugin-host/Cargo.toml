@@ -10,6 +10,7 @@ steward-plugin-contract = { path = "../plugin-contract" }
 steward-search = { path = "../search" }
 steward-storage = { path = "../storage" }
 nsh-core.workspace = true
+nsh-base.workspace = true
 nsh-engine.workspace = true
 nsh-package.workspace = true
 thiserror.workspace = true
