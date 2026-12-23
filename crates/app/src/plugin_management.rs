@@ -20,8 +20,8 @@ use steward_plugin_contract::capabilities::{
 };
 use steward_plugin_contract::CapabilityDescriptor;
 use steward_plugin_store::{
-    request_development_reload, DevelopmentReloadRequest, MarketplaceIndex, PluginCatalog,
-    PluginOperationKind, PluginStore,
+    request_development_reload, DevelopmentReloadRequest, MarketplaceIndex, MarketplaceRequest,
+    PluginCatalog, PluginOperationKind, PluginStore,
 };
 use steward_storage::{NewCapabilityGrant, Storage};
 
@@ -139,8 +139,8 @@ impl PluginManagementPort {
                 set_busy(&state, &revision, true, None, None);
                 let outcome = match command {
                     Command::SyncMarketplace => sync_marketplaces(&store).map(Some),
-                    Command::Install(plugin_id) => store
-                        .install_from_marketplace(&plugin_id)
+                    Command::Install(request) => store
+                        .install_from_marketplace_request(&request)
                         .map(|operation| Some(operation_message(operation))),
                     Command::InstallPath(path) => {
                         let operation = if store.developer_mode() {
@@ -150,8 +150,8 @@ impl PluginManagementPort {
                         };
                         operation.map(|operation| Some(operation_message(operation)))
                     }
-                    Command::Update(plugin_id) => store
-                        .update_from_marketplace(&plugin_id)
+                    Command::Update(request) => store
+                        .update_from_marketplace_request(&request)
                         .map(|operation| Some(operation_message(operation))),
                     Command::Remove(plugin_id) => remove_plugin(&store, &plugin_id),
                     Command::Rollback(plugin_id) => store
@@ -215,16 +215,16 @@ impl PluginManagementPort {
         self.send(Command::SyncMarketplace);
     }
 
-    pub(crate) fn install(&self, plugin_id: impl Into<String>) {
-        self.send(Command::Install(plugin_id.into()));
+    pub(crate) fn install(&self, request: MarketplaceRequest) {
+        self.send(Command::Install(request));
     }
 
     pub(crate) fn install_path(&self, path: impl Into<PathBuf>) {
         self.send(Command::InstallPath(path.into()));
     }
 
-    pub(crate) fn update(&self, plugin_id: impl Into<String>) {
-        self.send(Command::Update(plugin_id.into()));
+    pub(crate) fn update(&self, request: MarketplaceRequest) {
+        self.send(Command::Update(request));
     }
 
     pub(crate) fn remove(&self, plugin_id: impl Into<String>) {
@@ -515,9 +515,9 @@ fn publisher_snapshots(store: &PluginStore) -> BTreeMap<String, PluginPublisherS
 #[allow(dead_code)]
 enum Command {
     SyncMarketplace,
-    Install(String),
+    Install(MarketplaceRequest),
     InstallPath(PathBuf),
-    Update(String),
+    Update(MarketplaceRequest),
     Remove(String),
     Rollback(String),
     GrantCapability {

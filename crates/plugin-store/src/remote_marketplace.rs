@@ -45,6 +45,8 @@ struct RemoteCatalog {
     #[serde(default)]
     generated_at: String,
     #[serde(default)]
+    sequence: u64,
+    #[serde(default)]
     channel: Option<String>,
     entries: Vec<RemoteCatalogEntry>,
 }
@@ -110,6 +112,8 @@ struct CacheMetadata {
     last_modified: Option<String>,
     fetched_at: i64,
     catalog_sha256: String,
+    #[serde(default)]
+    catalog_sequence: u64,
 }
 
 struct FetchedCatalog {
@@ -124,10 +128,43 @@ pub(crate) fn sync(store: &PluginStore) -> Result<RemoteMarketplaceSyncReport> {
         .remote_marketplace_url()
         .context("remote marketplace URL is not configured")?
         .to_owned();
-    let fetched = fetch_catalog(store, &source_url)?;
+    let mut fetched = fetch_catalog(store, &source_url)?;
     let catalog: RemoteCatalog =
         serde_json::from_slice(&fetched.bytes).context("parse remote marketplace catalog")?;
+    let sequence = catalog.sequence;
+    let metadata_path = store.marketplace_dir().join(CACHE_METADATA_FILE);
+    let previous_metadata = read_metadata(&metadata_path)
+        .filter(|metadata| metadata.source_url == fetched.metadata.source_url);
+    let previous_sequence = previous_metadata
+        .as_ref()
+        .map(|metadata| metadata.catalog_sequence)
+        .unwrap_or_default();
+    if sequence < previous_sequence {
+        anyhow::bail!(
+            "marketplace catalog sequence {} is older than cached sequence {}",
+            sequence,
+            previous_sequence
+        );
+    }
+    if fetched.fetched
+        && sequence > 0
+        && sequence == previous_sequence
+        && previous_metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.catalog_sha256 != fetched.metadata.catalog_sha256)
+    {
+        anyhow::bail!("marketplace catalog bytes changed without advancing sequence {sequence}");
+    }
     let entries = catalog.into_entries(&source_url)?;
+    fetched.metadata.catalog_sequence = sequence;
+    if fetched.fetched || previous_sequence != sequence {
+        atomic_write(&store.marketplace_dir().join(CATALOG_FILE), &fetched.bytes)?;
+        atomic_write(
+            &metadata_path,
+            &serde_json::to_vec_pretty(&fetched.metadata)
+                .context("serialize marketplace cache metadata")?,
+        )?;
+    }
     let previous = crate::marketplace::read_index(store.marketplace_dir())?;
 
     let mut merged = BTreeMap::new();
@@ -575,12 +612,8 @@ fn fetch_catalog(store: &PluginStore, source_url: &str) -> Result<FetchedCatalog
         last_modified,
         fetched_at: unix_seconds(),
         catalog_sha256,
+        catalog_sequence: 0,
     };
-    atomic_write(&catalog_path, &bytes)?;
-    atomic_write(
-        &metadata_path,
-        &serde_json::to_vec_pretty(&metadata).context("serialize marketplace cache metadata")?,
-    )?;
     Ok(FetchedCatalog {
         bytes,
         metadata,
@@ -733,6 +766,7 @@ mod tests {
         let unknown_schema = RemoteCatalog {
             schema_version: 2,
             generated_at: "2026-11-28T00:00:00Z".into(),
+            sequence: 1,
             channel: Some("stable".into()),
             entries: Vec::new(),
         };
@@ -741,6 +775,7 @@ mod tests {
         let unsafe_artifact = RemoteCatalog {
             schema_version: 1,
             generated_at: "2026-11-28T00:00:00Z".into(),
+            sequence: 1,
             channel: Some("stable".into()),
             entries: vec![RemoteCatalogEntry {
                 id: "com.example.test".into(),
@@ -778,6 +813,7 @@ mod tests {
         let catalog = RemoteCatalog {
             schema_version: 1,
             generated_at: "2026-11-28T00:00:00Z".into(),
+            sequence: 1,
             channel: Some("stable".into()),
             entries: vec![RemoteCatalogEntry {
                 id: "com.example.test".into(),
@@ -866,6 +902,18 @@ mod tests {
         }))
         .unwrap();
         let server_catalog = catalog.clone();
+        let rollback_catalog = serde_json::to_vec(&{
+            let mut value: serde_json::Value = serde_json::from_slice(&catalog).unwrap();
+            value["sequence"] = serde_json::json!(0);
+            value
+        })
+        .unwrap();
+        let changed_catalog = serde_json::to_vec(&{
+            let mut value: serde_json::Value = serde_json::from_slice(&catalog).unwrap();
+            value["generatedAt"] = serde_json::json!("2026-12-23T00:00:00Z");
+            value
+        })
+        .unwrap();
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let request = read_request(&mut stream);
@@ -895,6 +943,28 @@ mod tests {
                 "application/json",
                 None,
                 &[],
+            );
+
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_request(&mut stream);
+            assert!(request.starts_with("GET /catalog.json "));
+            write_response(
+                &mut stream,
+                "200 OK",
+                "application/json",
+                Some("\"catalog-v0\""),
+                &rollback_catalog,
+            );
+
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_request(&mut stream);
+            assert!(request.starts_with("GET /catalog.json "));
+            write_response(
+                &mut stream,
+                "200 OK",
+                "application/json",
+                Some("\"catalog-v1-changed\""),
+                &changed_catalog,
             );
         });
 
@@ -939,6 +1009,11 @@ mod tests {
         let second = store.sync_remote_marketplace().unwrap();
         assert!(!second.fetched);
         assert!(second.not_modified);
+        let rollback = store.sync_remote_marketplace().unwrap_err();
+        assert!(format!("{rollback:#}").contains("older than cached sequence"));
+        let changed = store.sync_remote_marketplace().unwrap_err();
+        assert!(format!("{changed:#}").contains("changed without advancing sequence"));
+        assert_eq!(store.marketplace().unwrap().entries.len(), 1);
         server.join().unwrap();
         std::fs::remove_dir_all(root).ok();
     }

@@ -46,7 +46,9 @@ use crate::{
 };
 use steward_plugin_contract::CapabilityDescriptor;
 use steward_plugin_registry::PluginPreferenceKind;
-use steward_plugin_store::{InstalledPlugin, MarketplaceEntry, MarketplaceSource};
+use steward_plugin_store::{
+    InstalledPlugin, MarketplaceChannel, MarketplaceEntry, MarketplaceRequest, MarketplaceSource,
+};
 use steward_ui_components::palette;
 
 const LANGUAGES: [(&str, &str); 7] = [
@@ -1240,18 +1242,33 @@ fn render_plugins(
             publisher_key_id,
             &i18n,
         );
-        let update = marketplace_entry
+        let installed_build = plugin
+            .inspection
+            .as_ref()
+            .map(|inspection| inspection.build)
+            .unwrap_or_default();
+        let update = snapshot
+            .catalog
+            .marketplace
+            .entries
+            .iter()
             .filter(|entry| {
-                !entry.revoked
+                entry.id == plugin_id
+                    && entry.catalog_channel() == MarketplaceChannel::Stable
+                    && !entry.revoked
                     && marketplace_entry_is_compatible(entry)
-                    && compare_versions(&entry.version, &plugin.manifest.version).is_gt()
+                    && marketplace_entry_is_newer(entry, &plugin.manifest.version, installed_build)
             })
-            .cloned();
+            .max_by(|left, right| {
+                compare_versions(&left.version, &right.version)
+                    .then_with(|| left.build.cmp(&right.build))
+            })
+            .cloned()
+            .map(|entry| MarketplaceRequest::from(&entry));
         let update_port = port.clone();
         let remove_port = port.clone();
         let rollback_port = port.clone();
         let reload_port = port.clone();
-        let update_id = plugin_id.clone();
         let rollback_id = plugin_id.clone();
         let remove_id = plugin_id.clone();
         let remove_name = plugin.manifest.name.clone();
@@ -1263,14 +1280,14 @@ fn render_plugins(
             .map(|history| history.version.as_str())
             .unwrap_or_default();
         let mut actions = h_flex().flex_wrap().gap_1();
-        if update.is_some() {
+        if let Some(update_request) = update {
             actions = actions.child(
                 Button::new(format!("plugin-update-{plugin_id}"))
                     .label(i18n.translate("settings-plugin-update"))
                     .primary()
                     .compact()
                     .disabled(busy)
-                    .on_click(move |_, _, _| update_port.update(update_id.clone())),
+                    .on_click(move |_, _, _| update_port.update(update_request.clone())),
             );
         }
         if !rollback_version.is_empty() {
@@ -1489,15 +1506,16 @@ fn render_marketplace(
         .iter()
         .map(|plugin| plugin.manifest.id.as_str())
         .collect::<std::collections::BTreeSet<_>>();
-    let mut latest = BTreeMap::<String, MarketplaceEntry>::new();
+    let mut latest = BTreeMap::<(String, MarketplaceChannel), MarketplaceEntry>::new();
     for entry in &snapshot.catalog.marketplace.entries {
-        let replace = latest.get(&entry.id).is_none_or(|current| {
+        let key = (entry.id.clone(), entry.catalog_channel());
+        let replace = latest.get(&key).is_none_or(|current| {
             compare_versions(&entry.version, &current.version)
                 .then_with(|| entry.build.cmp(&current.build))
                 .is_gt()
         });
         if replace {
-            latest.insert(entry.id.clone(), entry.clone());
+            latest.insert(key, entry.clone());
         }
     }
     let matching = latest
@@ -1525,7 +1543,7 @@ fn render_marketplace(
     let mut cards = div().w_full().grid().grid_cols(2).gap_3();
     for entry in matching {
         let install_port = port.clone();
-        let install_id = entry.id.clone();
+        let install_request = MarketplaceRequest::from(&entry);
         let source_label = match entry.source {
             MarketplaceSource::Local => i18n.translate("settings-plugin-local"),
             MarketplaceSource::Remote => i18n.translate("settings-plugin-remote"),
@@ -1690,7 +1708,7 @@ fn render_marketplace(
                                 && entry.source == MarketplaceSource::Remote)
                             || !compatible,
                     )
-                    .on_click(move |_, _, _| install_port.install(install_id.clone())),
+                    .on_click(move |_, _, _| install_port.install(install_request.clone())),
             ),
         );
         cards = cards.child(card);
@@ -1730,6 +1748,15 @@ fn marketplace_entry_is_compatible(entry: &MarketplaceEntry) -> bool {
         return false;
     };
     required <= current
+}
+
+fn marketplace_entry_is_newer(
+    entry: &MarketplaceEntry,
+    installed_version: &str,
+    installed_build: u64,
+) -> bool {
+    let version_order = compare_versions(&entry.version, installed_version);
+    version_order.is_gt() || (version_order.is_eq() && entry.build > installed_build)
 }
 
 /// One line naming what the plugin needs access to. The decision itself is

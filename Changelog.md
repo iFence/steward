@@ -10,6 +10,11 @@ Conventions:
 
 ## Unreleased
 
+- **Deterministic marketplace installs**: Marketplace install and update
+  requests now select a stable or preview channel and can pin an exact version
+  and build. Settings installs the release shown on the selected card, installed
+  updates resolve from the stable channel, and the remote catalog cache rejects
+  sequence rollback or changed bytes that reuse an accepted sequence.
 - **Dependency update**: Steward now uses Native Shell `0.10.1`, GPUI Fast
   `0.1.23`, GPUI Kit `1.0.0`, and Rust `1.100.0`.
 - **Launcher actions**: The result action popup now provides working file

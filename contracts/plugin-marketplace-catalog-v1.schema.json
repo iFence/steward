@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://steward.app/contracts/plugin-marketplace-catalog-v1.schema.json",
+  "$id": "https://steward.hiaspirin.cc/contracts/plugin-marketplace-catalog-v1.schema.json",
   "title": "Steward Plugin Marketplace Catalog v1",
   "type": "object",
   "additionalProperties": false,

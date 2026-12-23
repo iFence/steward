@@ -387,7 +387,11 @@ The marketplace client also supports a static remote `catalog.json`. It caches
 the last valid catalog and HTTP validators, downloads only the selected
 versioned archive, verifies the catalog SHA-256 and size, then performs the same
 NSH trust and policy verification as a local install. Local and remote entries
-are merged without changing launch-time verification.
+are merged without changing launch-time verification. Catalog sequences must
+advance: an older sequence, or changed bytes that reuse the accepted sequence,
+is rejected without replacing the last valid cache. Marketplace requests select
+a channel and may pin an exact version and build so a listing cannot silently
+resolve to a different release.
 
 Capability consent uses the same publisher/version-scoped grant store as launch
 authorization. Settings renders declarations by data, files, network, process,

@@ -7,10 +7,11 @@ use nsh_package::{build as build_package, certify, Contents, SecretKey};
 use sha2::{Digest as _, Sha256};
 use steward_plugin_contract::HOST_API_VERSION;
 use steward_plugin_store::{
-    create_revocation_list, scaffold_plugin, PluginOperationKind, PluginStore, PluginStoreConfig,
-    PublisherApplicationRequest, PublisherApplicationStatus, PublisherCertificateStatus,
-    PublisherKeyStatus, PublisherRegistrationRequest, PublisherStatus, PublisherSubmissionStatus,
-    QuarantineRequest, QuarantineStatus, QuarantineTarget, ScaffoldOptions, PLUGIN_DATA_DIR,
+    create_revocation_list, scaffold_plugin, MarketplaceChannel, MarketplaceRequest,
+    PluginOperationKind, PluginStore, PluginStoreConfig, PublisherApplicationRequest,
+    PublisherApplicationStatus, PublisherCertificateStatus, PublisherKeyStatus,
+    PublisherRegistrationRequest, PublisherStatus, PublisherSubmissionStatus, QuarantineRequest,
+    QuarantineStatus, QuarantineTarget, ScaffoldOptions, PLUGIN_DATA_DIR,
 };
 use steward_storage::{NewCapabilityGrant, Storage};
 
@@ -734,6 +735,34 @@ fn marketplace_indexes_and_installs_verified_local_archives() {
 
     let installed = store.install_from_marketplace("com.example.test").unwrap();
     assert_eq!(installed.version, "2.0.0");
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn marketplace_installs_and_updates_the_exact_requested_release() {
+    let root = temp_root("marketplace-exact");
+    let signer = Signer::new();
+    let store = store(&root, &signer);
+    let packages = store.marketplace_dir().join("packages");
+    std::fs::create_dir_all(&packages).unwrap();
+
+    for (version, build) in [("1.0.0", 1), ("2.0.0", 2)] {
+        let zip = signer.zip(&root, version, build);
+        std::fs::copy(zip, packages.join(format!("{version}.zip"))).unwrap();
+    }
+
+    let report = store.sync_marketplace().unwrap();
+    assert_eq!(report.entries, 2);
+
+    let older =
+        MarketplaceRequest::exact("com.example.test", "1.0.0", 1, MarketplaceChannel::Stable);
+    let installed = store.install_from_marketplace_request(&older).unwrap();
+    assert_eq!(installed.version, "1.0.0");
+
+    let newer =
+        MarketplaceRequest::exact("com.example.test", "2.0.0", 2, MarketplaceChannel::Stable);
+    let updated = store.update_from_marketplace_request(&newer).unwrap();
+    assert_eq!(updated.version, "2.0.0");
     std::fs::remove_dir_all(root).ok();
 }
 

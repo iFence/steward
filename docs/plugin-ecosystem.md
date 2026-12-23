@@ -117,13 +117,22 @@ steward-plugin marketplace sync
 steward-plugin marketplace sync --public
 steward-plugin marketplace list
 steward-plugin marketplace install com.example.plugin
-steward-plugin marketplace update com.example.plugin
+steward-plugin marketplace install com.example.plugin `
+  --version 1.2.0 --build 7 --channel stable
+steward-plugin marketplace update com.example.plugin --channel stable
 ```
 
 `marketplace sync` verifies each archive before adding it to `index.json`. The
 index records the artifact hash, signed package hash, version/build, and release
 publisher key ID. Package bytes are verified again at installation time, so a
 changed index or artifact cannot bypass trust.
+
+Install and update requests resolve one channel at a time. Stable is the
+default. `--version` and `--build` pin the exact release shown by a catalog or
+website; a changed catalog cannot silently install a different build. The
+Settings plugin page passes the exact release behind the selected card for the
+same reason, while installed-plugin updates resolve only from the stable
+channel.
 
 `marketplace sync` indexes otherwise valid packages for local manual review.
 `marketplace sync --public` applies the stricter public-admission gate and

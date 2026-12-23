@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 use anyhow::{Context as _, Result};
 use semver::Version;
@@ -71,12 +72,103 @@ pub struct MarketplaceEntry {
     pub admission: Option<admission::AdmissionReview>,
 }
 
+impl MarketplaceEntry {
+    pub fn catalog_channel(&self) -> MarketplaceChannel {
+        match self.channel.as_deref() {
+            Some("preview") => MarketplaceChannel::Preview,
+            _ => MarketplaceChannel::Stable,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum MarketplaceSource {
     #[default]
     Local,
     Remote,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum MarketplaceChannel {
+    #[default]
+    Stable,
+    Preview,
+}
+
+impl MarketplaceChannel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Preview => "preview",
+        }
+    }
+}
+
+impl FromStr for MarketplaceChannel {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "stable" => Ok(Self::Stable),
+            "preview" => Ok(Self::Preview),
+            other => Err(format!(
+                "unsupported marketplace channel '{other}'; expected stable or preview"
+            )),
+        }
+    }
+}
+
+/// A deterministic marketplace lookup. An omitted version selects the newest
+/// matching entry in the requested channel; supplying both version and build
+/// pins the exact release a catalog or website showed to the user.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceRequest {
+    pub plugin_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<u64>,
+    #[serde(default)]
+    pub channel: MarketplaceChannel,
+}
+
+impl MarketplaceRequest {
+    pub fn new(plugin_id: impl Into<String>) -> Self {
+        Self {
+            plugin_id: plugin_id.into(),
+            version: None,
+            build: None,
+            channel: MarketplaceChannel::Stable,
+        }
+    }
+
+    pub fn exact(
+        plugin_id: impl Into<String>,
+        version: impl Into<String>,
+        build: u64,
+        channel: MarketplaceChannel,
+    ) -> Self {
+        Self {
+            plugin_id: plugin_id.into(),
+            version: Some(version.into()),
+            build: Some(build),
+            channel,
+        }
+    }
+}
+
+impl From<&MarketplaceEntry> for MarketplaceRequest {
+    fn from(entry: &MarketplaceEntry) -> Self {
+        Self::exact(
+            entry.id.clone(),
+            entry.version.clone(),
+            entry.build,
+            entry.catalog_channel(),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -396,18 +488,15 @@ pub(crate) fn sync(store: &PluginStore, public_admission: bool) -> Result<Market
     })
 }
 
-pub(crate) fn resolve(store: &PluginStore, plugin_id: &str) -> Result<(PathBuf, MarketplaceEntry)> {
+pub(crate) fn resolve(
+    store: &PluginStore,
+    request: &MarketplaceRequest,
+) -> Result<(PathBuf, MarketplaceEntry)> {
+    if request.build.is_some() && request.version.is_none() {
+        anyhow::bail!("an exact marketplace build requires a version");
+    }
     let index = read_index(store.marketplace_dir())?;
-    let entry = index
-        .entries
-        .iter()
-        .filter(|entry| entry.id == plugin_id)
-        .max_by(|left, right| {
-            compare_versions(&left.version, &right.version)
-                .then_with(|| left.build.cmp(&right.build))
-        })
-        .cloned()
-        .with_context(|| format!("plugin '{plugin_id}' is not in the local marketplace"))?;
+    let entry = select_entry(&index.entries, request)?;
     if entry.revoked {
         anyhow::bail!(
             "plugin '{}' is no longer available: {}",
@@ -457,9 +546,145 @@ pub(crate) fn resolve(store: &PluginStore, plugin_id: &str) -> Result<(PathBuf, 
     Ok((artifact, entry))
 }
 
+fn select_entry(
+    entries: &[MarketplaceEntry],
+    request: &MarketplaceRequest,
+) -> Result<MarketplaceEntry> {
+    entries
+        .iter()
+        .filter(|entry| entry.id == request.plugin_id && entry.catalog_channel() == request.channel)
+        .filter(|entry| {
+            request
+                .version
+                .as_ref()
+                .is_none_or(|version| entry.version == *version)
+        })
+        .filter(|entry| request.build.is_none_or(|build| entry.build == build))
+        .max_by(|left, right| {
+            compare_versions(&left.version, &right.version)
+                .then_with(|| left.build.cmp(&right.build))
+        })
+        .cloned()
+        .with_context(|| {
+            let version = request
+                .version
+                .as_deref()
+                .map(|version| {
+                    request
+                        .build
+                        .map(|build| format!(" version {version} build {build}"))
+                        .unwrap_or_else(|| format!(" version {version}"))
+                })
+                .unwrap_or_default();
+            format!(
+                "plugin '{}'{version} is not in the local marketplace {} channel",
+                request.plugin_id,
+                request.channel.as_str()
+            )
+        })
+}
+
 fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
     match (Version::parse(left), Version::parse(right)) {
         (Ok(left), Ok(right)) => left.cmp(&right),
         _ => left.cmp(right),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: &str, version: &str, build: u64, channel: &str) -> MarketplaceEntry {
+        MarketplaceEntry {
+            id: id.into(),
+            name: id.into(),
+            author: None,
+            version: version.into(),
+            build,
+            icon: None,
+            command_count: 0,
+            description: String::new(),
+            categories: Vec::new(),
+            min_host_version: None,
+            source: MarketplaceSource::Remote,
+            download_url: None,
+            source_url: None,
+            homepage: None,
+            changelog_url: None,
+            license: None,
+            artifact_size: 0,
+            capabilities: Vec::new(),
+            published_at: None,
+            channel: Some(channel.into()),
+            revoked: false,
+            revoked_reason: None,
+            artifact: String::new(),
+            artifact_sha256: String::new(),
+            package_sha256: String::new(),
+            publisher_key_id: String::new(),
+            publisher_id: None,
+            review_required: false,
+            admission_policy_version: None,
+            admission: None,
+        }
+    }
+
+    #[test]
+    fn selection_honors_channel_and_exact_release() {
+        let entries = vec![
+            entry("com.example.tool", "1.0.0", 10, "stable"),
+            entry("com.example.tool", "2.0.0", 20, "stable"),
+            entry("com.example.tool", "3.0.0", 30, "preview"),
+        ];
+
+        let stable = select_entry(&entries, &MarketplaceRequest::new("com.example.tool")).unwrap();
+        assert_eq!((stable.version.as_str(), stable.build), ("2.0.0", 20));
+
+        let preview = select_entry(
+            &entries,
+            &MarketplaceRequest {
+                plugin_id: "com.example.tool".into(),
+                version: None,
+                build: None,
+                channel: MarketplaceChannel::Preview,
+            },
+        )
+        .unwrap();
+        assert_eq!((preview.version.as_str(), preview.build), ("3.0.0", 30));
+
+        let exact =
+            MarketplaceRequest::exact("com.example.tool", "1.0.0", 10, MarketplaceChannel::Stable);
+        let selected = select_entry(&entries, &exact).unwrap();
+        assert_eq!((selected.version.as_str(), selected.build), ("1.0.0", 10));
+    }
+
+    #[test]
+    fn selection_rejects_incomplete_or_mismatched_exact_release() {
+        let entries = vec![entry("com.example.tool", "2.0.0", 20, "stable")];
+
+        assert!(
+            select_entry(
+                &entries,
+                &MarketplaceRequest::exact(
+                    "com.example.tool",
+                    "2.0.0",
+                    21,
+                    MarketplaceChannel::Stable,
+                ),
+            )
+            .is_err()
+        );
+
+        assert!(select_entry(
+            &entries,
+            &MarketplaceRequest::exact(
+                "com.example.tool",
+                "2.0.0",
+                20,
+                MarketplaceChannel::Preview,
+            ),
+        )
+        .is_err());
     }
 }

@@ -4,11 +4,11 @@ use std::process::Command;
 use anyhow::{Context as _, Result};
 use steward_plugin_store::{
     create_revocation_list, default_developer_data_dir, package_development_project,
-    request_development_reload, scaffold_plugin, DevelopmentReloadRequest, PluginDisputeDecision,
-    PluginDisputeStatus, PluginOperationKind, PluginStore, PluginStoreConfig,
-    PublisherApplicationRequest, PublisherApplicationStatus, PublisherCertificateStatus,
-    PublisherRegistrationRequest, PublisherStatus, PublisherSubmissionStatus, QuarantineRequest,
-    QuarantineTarget, ScaffoldOptions,
+    request_development_reload, scaffold_plugin, DevelopmentReloadRequest, MarketplaceChannel,
+    MarketplaceRequest, PluginDisputeDecision, PluginDisputeStatus, PluginOperationKind,
+    PluginStore, PluginStoreConfig, PublisherApplicationRequest, PublisherApplicationStatus,
+    PublisherCertificateStatus, PublisherRegistrationRequest, PublisherStatus,
+    PublisherSubmissionStatus, QuarantineRequest, QuarantineTarget, ScaffoldOptions,
 };
 
 fn main() {
@@ -620,12 +620,37 @@ fn marketplace(store: &PluginStore, args: &[String]) -> Result<()> {
         }
         "install" | "update" => {
             let plugin_id = positional(&mut args, "plugin id")?;
+            let version = take_value_option(&mut args, "--version")?;
+            let build = take_value_option(&mut args, "--build")?
+                .map(|value| {
+                    value
+                        .parse::<u64>()
+                        .with_context(|| format!("invalid marketplace build '{value}'"))
+                })
+                .transpose()?;
+            let channel = take_value_option(&mut args, "--channel")?
+                .map(|value| {
+                    value
+                        .parse::<MarketplaceChannel>()
+                        .map_err(anyhow::Error::msg)
+                })
+                .transpose()?
+                .unwrap_or_default();
             let json = take_flag(&mut args, "--json");
             reject_extra(&args)?;
+            if build.is_some() && version.is_none() {
+                anyhow::bail!("--build requires --version");
+            }
+            let request = MarketplaceRequest {
+                plugin_id,
+                version,
+                build,
+                channel,
+            };
             let operation = if action == "update" {
-                store.update_from_marketplace(&plugin_id)?
+                store.update_from_marketplace_request(&request)?
             } else {
-                store.install_from_marketplace(&plugin_id)?
+                store.install_from_marketplace_request(&request)?
             };
             if json {
                 print_json(&operation)?;
@@ -1932,8 +1957,10 @@ Commands:
   steward-plugin rollback <plugin-id> [--version <semver>] [--json]
   steward-plugin marketplace sync [--public] [--remote] [--json]
   steward-plugin marketplace list [--json]
-  steward-plugin marketplace install <plugin-id> [--json]
-  steward-plugin marketplace update <plugin-id> [--json]
+  steward-plugin marketplace install <plugin-id> [--channel stable|preview]
+      [--version <semver> [--build <build>]] [--json]
+  steward-plugin marketplace update <plugin-id> [--channel stable|preview]
+      [--version <semver> [--build <build>]] [--json]
   steward-plugin marketplace quarantine [--package-sha256 <hex> |
       --plugin-id <id> [--version <semver>] | --key-id <id> |
       --publisher-id <id>] --reason <text> --operator <identity>

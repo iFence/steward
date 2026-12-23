@@ -34,8 +34,8 @@ pub use developer::{
 };
 pub use doctor::{DoctorCheck, DoctorReport, DoctorStage};
 pub use marketplace::{
-    MarketplaceEntry, MarketplaceIndex, MarketplacePublisher, MarketplaceSource,
-    MarketplaceSyncReport,
+    MarketplaceChannel, MarketplaceEntry, MarketplaceIndex, MarketplacePublisher,
+    MarketplaceRequest, MarketplaceSource, MarketplaceSyncReport,
 };
 pub use operations::{
     IssuedPublisherCertificate, OperatorAuditRecord, PluginDisputeDecision, PluginDisputeStatus,
@@ -321,7 +321,14 @@ impl PluginStore {
     }
 
     pub fn install_from_marketplace(&self, plugin_id: &str) -> Result<PluginOperation> {
-        let (artifact, entry) = marketplace::resolve(self, plugin_id)?;
+        self.install_from_marketplace_request(&MarketplaceRequest::new(plugin_id))
+    }
+
+    pub fn install_from_marketplace_request(
+        &self,
+        request: &MarketplaceRequest,
+    ) -> Result<PluginOperation> {
+        let (artifact, entry) = marketplace::resolve(self, request)?;
         let operation = self.install(&artifact)?;
         if operation.plugin_id != entry.id
             || operation.version != entry.version
@@ -334,7 +341,14 @@ impl PluginStore {
     }
 
     pub fn update_from_marketplace(&self, plugin_id: &str) -> Result<PluginOperation> {
-        let (artifact, entry) = marketplace::resolve(self, plugin_id)?;
+        self.update_from_marketplace_request(&MarketplaceRequest::new(plugin_id))
+    }
+
+    pub fn update_from_marketplace_request(
+        &self,
+        request: &MarketplaceRequest,
+    ) -> Result<PluginOperation> {
+        let (artifact, entry) = marketplace::resolve(self, request)?;
         let operation = self.update(&artifact)?;
         if operation.plugin_id != entry.id
             || operation.version != entry.version
