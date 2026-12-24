@@ -393,6 +393,19 @@ is rejected without replacing the last valid cache. Marketplace requests select
 a channel and may pin an exact version and build so a listing cannot silently
 resolve to a different release.
 
+At startup Steward refreshes the remote catalog without starting plugin hosts.
+Matching stable releases that are not installed are exposed in launcher search;
+selecting one installs the exact catalog release and opens Settings for progress
+and errors. Installed plugins are handled by the normal route source and are not
+offered for another download.
+
+The Windows installer registers `steward://`. A link names one plugin ID and may
+pin version, build, and channel, but cannot carry a download URL or arbitrary
+arguments. A secondary instance writes the validated link into a bounded queue
+under Steward's data directory before notifying the primary instance. The main
+event loop refreshes the catalog, resolves the exact release, and enters the
+normal verification and staged-install path.
+
 Capability consent uses the same publisher/version-scoped grant store as launch
 authorization. Settings renders declarations by data, files, network, process,
 and system scope, and requires first-use consent for sensitive capabilities

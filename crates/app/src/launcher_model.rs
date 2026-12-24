@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use steward_plugin_contract::PresentationMode;
+use steward_plugin_store::MarketplaceRequest;
 use steward_ui_components::{LauncherRow, SubtitlePlacement};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +30,7 @@ pub(crate) enum RowAction {
         input: String,
         presentation: PresentationMode,
     },
+    InstallPlugin(MarketplaceRequest),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

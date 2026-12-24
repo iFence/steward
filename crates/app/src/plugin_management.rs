@@ -142,6 +142,8 @@ impl PluginManagementPort {
                     Command::Install(request) => store
                         .install_from_marketplace_request(&request)
                         .map(|operation| Some(operation_message(operation))),
+                    Command::InstallFromLink(request) => install_from_link(&store, &request)
+                        .map(|operation| Some(operation_message(operation))),
                     Command::InstallPath(path) => {
                         let operation = if store.developer_mode() {
                             store.replace_development(&path)
@@ -217,6 +219,10 @@ impl PluginManagementPort {
 
     pub(crate) fn install(&self, request: MarketplaceRequest) {
         self.send(Command::Install(request));
+    }
+
+    pub(crate) fn install_from_link(&self, request: MarketplaceRequest) {
+        self.send(Command::InstallFromLink(request));
     }
 
     pub(crate) fn install_path(&self, path: impl Into<PathBuf>) {
@@ -516,6 +522,7 @@ fn publisher_snapshots(store: &PluginStore) -> BTreeMap<String, PluginPublisherS
 enum Command {
     SyncMarketplace,
     Install(MarketplaceRequest),
+    InstallFromLink(MarketplaceRequest),
     InstallPath(PathBuf),
     Update(MarketplaceRequest),
     Remove(String),
@@ -535,6 +542,27 @@ enum Command {
         key: String,
         value: Value,
     },
+}
+
+fn install_from_link(
+    store: &PluginStore,
+    request: &MarketplaceRequest,
+) -> Result<steward_plugin_store::PluginOperation> {
+    if let Err(error) = store.sync_remote_marketplace() {
+        let cached = store
+            .marketplace()
+            .map(|index| {
+                index
+                    .entries
+                    .iter()
+                    .any(|entry| entry.id == request.plugin_id)
+            })
+            .unwrap_or(false);
+        if !cached {
+            return Err(error).context("refresh the remote marketplace for a Steward link");
+        }
+    }
+    store.install_from_marketplace_request(request)
 }
 
 fn capability_snapshots(

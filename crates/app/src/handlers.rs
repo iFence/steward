@@ -21,6 +21,21 @@ pub(crate) fn drain_requests(state: &Rc<RefCell<AppState>>) {
     }
 }
 
+pub(crate) fn drain_deep_links(cx: &mut AsyncApp, state: &Rc<RefCell<AppState>>) {
+    let data_dir = state.borrow().data_dir.clone();
+    for request in crate::deep_link::take_pending(&data_dir) {
+        state
+            .borrow()
+            .services
+            .plugin_management()
+            .install_from_link(request);
+        open_settings(cx, state);
+        if let Some(handle) = state.borrow().window {
+            let _ = handle.update(cx, |_, window, cx| crate::window::hide_window(window, cx));
+        }
+    }
+}
+
 pub(crate) fn drain_commands(cx: &mut AsyncApp, state: &Rc<RefCell<AppState>>) {
     let commands = state.borrow().commands.clone();
     while let Ok(command) = commands.try_recv() {
@@ -123,8 +138,14 @@ pub(crate) fn drain_plugin_management_state(cx: &mut AsyncApp, state: &Rc<RefCel
     if state.borrow().last_plugin_management_revision == revision {
         return;
     }
+    let snapshot = state.borrow().services.plugin_management().snapshot();
     state.borrow_mut().last_plugin_management_revision = revision;
-    state.borrow_mut().search.borrow_mut().refresh_plugins();
+    {
+        let state = state.borrow();
+        let mut search = state.search.borrow_mut();
+        search.set_plugin_catalog(&snapshot.catalog);
+        search.refresh_plugins();
+    }
     cx.update(|cx| cx.refresh_windows());
 }
 
@@ -771,6 +792,13 @@ fn activate(cx: &mut AsyncApp, state: &Rc<RefCell<AppState>>, action: RowAction)
                         &format!("prepare plugin permissions: {error:#}"),
                     );
                 }
+            }
+        }
+        RowAction::InstallPlugin(request) => {
+            state.borrow().services.plugin_management().install(request);
+            open_settings(cx, state);
+            if let Some(handle) = state.borrow().window {
+                let _ = handle.update(cx, |_, window, cx| crate::window::hide_window(window, cx));
             }
         }
     }

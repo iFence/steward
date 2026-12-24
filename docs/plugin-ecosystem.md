@@ -134,6 +134,24 @@ Settings plugin page passes the exact release behind the selected card for the
 same reason, while installed-plugin updates resolve only from the stable
 channel.
 
+Steward refreshes the remote catalog in the background at startup. Launcher
+search includes matching stable catalog entries that are not installed, marked
+as marketplace results. Selecting one installs that exact version and build
+through the normal download, signature, publisher, policy, and staged-install
+checks, then opens Settings to show progress or a failure.
+
+The installed MSI registers the `steward://` URL protocol. Website links use:
+
+```text
+steward://plugins/<plugin-id>?version=<semver>&build=<build>&channel=stable
+```
+
+Version and build may be omitted to resolve the newest entry in the selected
+channel, but a build requires a version. Only these fields are accepted; links
+cannot supply package URLs, mirrors, or executable arguments. Links received by
+a secondary process are queued by the primary process before signaling, so
+rapid opens are bounded and processed on the application event loop.
+
 `marketplace sync` indexes otherwise valid packages for local manual review.
 `marketplace sync --public` applies the stricter public-admission gate and
 rejects any package whose capability declarations need manual review. Accepted

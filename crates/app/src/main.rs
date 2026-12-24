@@ -7,6 +7,7 @@ mod autostart;
 mod capability_ui;
 mod clipboard_history;
 mod config;
+mod deep_link;
 mod developer_diagnostics;
 mod developer_mode;
 mod diagnostics;
@@ -94,6 +95,11 @@ fn main() {
     if std::env::args().any(|arg| arg == "--unregister-autostart") {
         autostart::unregister_autostart();
         return;
+    }
+    if let Some(link) = deep_link::find_argument(&args) {
+        if let Err(error) = deep_link::enqueue(&data_dir, link) {
+            eprintln!("failed to queue Steward link: {error:#}");
+        }
     }
 
     // A secondary GUI launch only asks the existing process to summon the
@@ -191,6 +197,7 @@ fn main() {
     )
     .expect("failed to initialize local plugin store");
     services.set_plugin_management(plugin_management::PluginManagementPort::spawn(plugin_store));
+    services.plugin_management().sync_marketplace();
     if services.check_updates_on_startup() {
         services.update_port().check_for_updates(false);
     }

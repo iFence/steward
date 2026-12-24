@@ -1,6 +1,6 @@
 //! Thread boundary between the NSH launcher root and Steward's host services.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicU32, AtomicU64, Ordering},
@@ -10,6 +10,7 @@ use std::sync::{
 use nsh_core::element::engine_context;
 use steward_core_engine::{AppEntry, Engine};
 use steward_plugin_contract::{LaunchRequest, PluginNotice};
+use steward_plugin_store::{MarketplaceEntry, PluginCatalog};
 use steward_storage::Storage;
 use steward_ui_components::palette;
 use tokio::sync::oneshot;
@@ -21,8 +22,8 @@ use crate::plugin_management::PluginManagementPort;
 pub(crate) use crate::plugin_runtime::PluginLaunchOutcome;
 use crate::plugin_runtime::PluginRuntimeState;
 use crate::search::{
-    ApplicationSource, BuiltinSource, FileSearchCache, FileSearchSource, PluginSource,
-    SearchSource, SettingsIndex, SettingsSource,
+    ApplicationSource, BuiltinSource, FileSearchCache, FileSearchSource, MarketplacePluginSource,
+    PluginSource, SearchSource, SettingsIndex, SettingsSource,
 };
 pub use crate::search::{SearchReply, SearchRequest};
 use crate::updates::UpdatePort;
@@ -379,6 +380,7 @@ impl LauncherServices {
                 file_search_repair: "Open Windows Search settings".into(),
                 settings: "Windows Settings".into(),
                 plugin: "Plugin".into(),
+                plugin_marketplace: "Plugin Marketplace".into(),
                 calculator: "Calculator".into(),
                 open_url: "Open URL".into(),
                 launcher_navigate: "Navigate".into(),
@@ -391,6 +393,7 @@ impl LauncherServices {
                 launcher_open_file: "Open File".into(),
                 launcher_open_settings: "Open Settings".into(),
                 launcher_open_plugin: "Open Plugin".into(),
+                launcher_install_plugin: "Install Plugin".into(),
                 launcher_open_location: "Open file location".into(),
                 launcher_copy_path: "Copy path".into(),
                 launcher_properties: "Properties".into(),
@@ -454,6 +457,8 @@ pub struct SearchState {
     storage: std::rc::Rc<std::cell::RefCell<Storage>>,
     icon_cache: HashMap<PathBuf, Option<String>>,
     plugins: PluginRuntimeState,
+    marketplace_entries: Vec<MarketplaceEntry>,
+    installed_plugin_ids: BTreeSet<String>,
     app_scan: Option<crossbeam_channel::Receiver<Vec<AppEntry>>>,
     search_revision: Arc<AtomicU64>,
     next_app_scan: std::time::Instant,
@@ -488,6 +493,8 @@ impl SearchState {
             storage,
             icon_cache: HashMap::new(),
             plugins,
+            marketplace_entries: Vec::new(),
+            installed_plugin_ids: BTreeSet::new(),
             app_scan: None,
             search_revision: Arc::new(AtomicU64::new(0)),
             next_app_scan: std::time::Instant::now(),
@@ -521,6 +528,20 @@ impl SearchState {
 
     pub fn refresh_plugins(&mut self) {
         self.plugins.refresh_now();
+    }
+
+    pub fn set_plugin_catalog(&mut self, catalog: &PluginCatalog) {
+        let entries = catalog.marketplace.entries.clone();
+        let installed = catalog
+            .installed
+            .iter()
+            .map(|plugin| plugin.manifest.id.clone())
+            .collect::<BTreeSet<_>>();
+        if self.marketplace_entries != entries || self.installed_plugin_ids != installed {
+            self.marketplace_entries = entries;
+            self.installed_plugin_ids = installed;
+            self.search_revision.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     pub fn refresh_plugins_blocking(&mut self) -> anyhow::Result<()> {
@@ -613,13 +634,18 @@ impl SearchState {
             host: self.plugins.host(),
             label: &self.strings.plugin,
         };
+        let mut marketplace = MarketplacePluginSource {
+            entries: &self.marketplace_entries,
+            installed: &self.installed_plugin_ids,
+            label: &self.strings.plugin_marketplace,
+        };
         let mut settings = SettingsSource {
             index: &self.settings,
             label: &self.strings.settings,
             locale: &self.locale,
         };
-        let mut remaining_sources: [&mut dyn SearchSource; 3] =
-            [&mut plugins, &mut settings, &mut files];
+        let mut remaining_sources: [&mut dyn SearchSource; 4] =
+            [&mut plugins, &mut marketplace, &mut settings, &mut files];
         let mut remaining = crate::search::collect(&mut remaining_sources, trimmed);
         contribution.items.append(&mut remaining.items);
         contribution.sort_for_query(trimmed);
@@ -671,6 +697,7 @@ mod tests {
             file_search_repair: "Open Windows Search settings".into(),
             settings: "Windows Settings".into(),
             plugin: "Plugin".into(),
+            plugin_marketplace: "Plugin Marketplace".into(),
             calculator: "Calculator".into(),
             open_url: "Open URL".into(),
             launcher_navigate: "Navigate".into(),
@@ -683,6 +710,7 @@ mod tests {
             launcher_open_file: "Open File".into(),
             launcher_open_settings: "Open Settings".into(),
             launcher_open_plugin: "Open Plugin".into(),
+            launcher_install_plugin: "Install Plugin".into(),
             launcher_open_location: "Open file location".into(),
             launcher_copy_path: "Copy path".into(),
             launcher_properties: "Properties".into(),

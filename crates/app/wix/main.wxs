@@ -90,6 +90,26 @@
                             KeyPath='yes'/>
                     </Component>
 
+                    <Component Id='StewardProtocol' Guid='*'>
+                        <RegistryValue
+                            Root='HKCU'
+                            Key='Software\Classes\steward'
+                            Type='string'
+                            Value='URL:Steward Plugin Link'
+                            KeyPath='yes'/>
+                        <RegistryValue
+                            Root='HKCU'
+                            Key='Software\Classes\steward'
+                            Name='URL Protocol'
+                            Type='string'
+                            Value=''/>
+                        <RegistryKey Root='HKCU' Key='Software\Classes\steward\shell\open\command'>
+                            <RegistryValue
+                                Type='string'
+                                Value='&quot;[#exe0]&quot; &quot;%1&quot;'/>
+                        </RegistryKey>
+                    </Component>
+
                 </Directory>
             </Directory>
 
@@ -123,6 +143,7 @@
             <ComponentRef Id='License'/>
             <ComponentRef Id='ThirdPartyNotices'/>
             <ComponentRef Id='binary0'/>
+            <ComponentRef Id='StewardProtocol'/>
             <ComponentRef Id='ApplicationShortcut'/>
         </Feature>
 

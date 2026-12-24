@@ -42,11 +42,8 @@ pub const SYSTEM_OPEN_WITH: &str = "steward.system.openWith";
 pub const SYSTEM_APPLICATIONS: &str = "steward.system.applications";
 pub const LEGACY_HOST_ACCESS: &str = "steward.*";
 
-pub const LEGACY_OFFICIAL_PLUGIN_IDS: &[&str] = &[
-    "it.aspirin.calendar",
-    "it.aspirin.clipboard-history",
-    "it.aspirin.ui-showcase",
-];
+pub const LEGACY_OFFICIAL_PLUGIN_IDS: &[&str] =
+    &["it.aspirin.calendar", "it.aspirin.clipboard-history"];
 
 /// One user-facing, resource-scoped capability declaration.
 ///

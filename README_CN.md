@@ -45,7 +45,7 @@ steward/
 │   └── ui-components/       NSH Rust 启动器组件
 ├── packages/
 │   ├── extension-api/       TSX 插件使用的 Steward 宿主调用类型
-│   └── plugins/             Calendar、Clipboard History、UI Showcase
+│   └── plugins/             Calendar、Clipboard History 与官方示例
 ├── assets/nsh/              Release 信任根
 ├── docs/                    架构、迁移、API 与发布记录
 └── scripts/                 插件打包、MSI 与基准脚本
@@ -123,7 +123,6 @@ Steward 会在启动时以及运行期间每 30 秒扫描一次该目录。打�
 
 - Calendar：`calendar`
 - Clipboard History：`clipboard-history`
-- UI Showcase：`uishowcase`
 
 也可以在“设置 > 插件”中安装归档，或使用 CLI：
 

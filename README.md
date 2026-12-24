@@ -47,7 +47,7 @@ steward/
 │   └── ui-components/       NSH Rust launcher components
 ├── packages/
 │   ├── extension-api/       typed Steward host calls for TSX plugins
-│   └── plugins/             Calendar, Clipboard History, UI Showcase
+│   └── plugins/             Calendar, Clipboard History, and official examples
 ├── assets/nsh/              release trust roots
 ├── docs/                    architecture, migration, API, release records
 └── scripts/                 plugin packaging, MSI, and benchmarks
@@ -126,7 +126,6 @@ Open the launcher and type one of the plugin commands:
 
 - Calendar: `calendar`
 - Clipboard History: `clipboard-history`
-- UI Showcase: `uishowcase`
 
 Settings > Plugins shows signature/trust status and provides install, update,
 remove, and rollback actions. For a local marketplace, place verified zips in

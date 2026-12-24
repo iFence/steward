@@ -10,6 +10,16 @@ Conventions:
 
 ## Unreleased
 
+- **Plugin catalog cleanup**: Removed the UI Showcase official example and its
+  marketplace package. The remaining official plugins continue to cover the
+  component behaviors it demonstrated.
+- **Online plugin discovery**: Steward now refreshes the remote marketplace at
+  startup and includes matching uninstalled stable plugins in launcher search.
+  Choosing a result downloads, verifies, and installs that exact release before
+  opening Settings. Registered `steward://plugins/<id>` links provide the same
+  install flow from the website, including pinned version, build, and channel.
+  The new Steward website also exposes a dedicated searchable plugin directory
+  with category counts, sorting, plugin details, and declared capabilities.
 - **Deterministic marketplace installs**: Marketplace install and update
   requests now select a stable or preview channel and can pin an exact version
   and build. Settings installs the release shown on the selected card, installed

@@ -62,7 +62,7 @@ Tinycast 当前已经形成以下能力群：
 - 启动器状态操作提示与可搜索的快捷操作菜单，可在资源管理器中定位应用和文件。
 - 签名 `.nshpkg`、插件路由缓存、命令/前缀/正则触发和每插件一个 NSH 窗口。
 - 极简宿主桥：剪贴板历史、关闭窗口、重复命令和主题变更。
-- 五个官方插件：Calendar、Clipboard History、Local Files、Git Repositories 和 UI Showcase。
+- 官方插件包括 Calendar、Clipboard History、Local Files、Git Repositories、Network Check 和 Secret Notes。
 - 剪贴板后台轮询，只保存最近 50 条纯文本。
 
 当前明确缺失或不完整：
@@ -234,7 +234,7 @@ Windows 11 23H2+ x64 VM 上执行。
 - [x] 完成生产 Ed25519 信任根和 CI 发布密钥部署。
 - [ ] 完成干净安装、升级、修复和卸载验证；自动化脚本已完成，VM 执行证据待补。
 - [ ] 测量冷启动、RSS、呼出延迟、插件首帧、焦点延迟和隐藏 VM 数；本地 RC
-  数据已记录，正式验收矩阵待补。
+      数据已记录，正式验收矩阵待补。
 - [x] 引入统一 `LauncherItem`、`ActionId`、热键注册、设置注册和 schema migration。
 - [x] 建立 Windows 11 23H2+ x64 自动化与人工验收矩阵。
 - [x] 建立能力授权表、撤销流程和审计日志骨架。

@@ -3,6 +3,7 @@
 mod applications;
 mod builtin;
 mod files;
+mod marketplace;
 mod plugins;
 mod settings;
 
@@ -16,6 +17,7 @@ use crate::launcher_model::{ActionId, FeatureId, LauncherItem, LauncherSection, 
 pub(crate) use applications::ApplicationSource;
 pub(crate) use builtin::BuiltinSource;
 pub(crate) use files::{FileSearchCache, FileSearchSource};
+pub(crate) use marketplace::MarketplacePluginSource;
 pub(crate) use plugins::PluginSource;
 pub(crate) use settings::{SettingsIndex, SettingsSource};
 

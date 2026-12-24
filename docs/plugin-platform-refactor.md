@@ -27,17 +27,17 @@
 
 ## Status
 
-| Area                                              | Status                         |
-| ------------------------------------------------- | ------------------------------ |
-| Phase 1: launch and diagnostics hardening         | Complete                       |
-| Phase 2: responsibility and dependency split      | Complete                       |
-| Phase 3: one process per plugin window            | Blocked on clean-VM acceptance |
-| Phase 4: capability foundation (PC-0)             | Complete                       |
-| Phase 4: preferences and feedback (PC-1)          | Complete                       |
-| Phase 4: scoped filesystem and system open (PC-2) | Complete                       |
-| Phase 4: network and controlled execution (PC-3)  | Complete                       |
-| Phase 4: embedded presentation and navigation (PC-4) | Complete                    |
-| Phase 4: third-party marketplace admission (PC-5) | Implementation complete; acceptance blocked |
+| Area                                                 | Status                                      |
+| ---------------------------------------------------- | ------------------------------------------- |
+| Phase 1: launch and diagnostics hardening            | Complete                                    |
+| Phase 2: responsibility and dependency split         | Complete                                    |
+| Phase 3: one process per plugin window               | Blocked on clean-VM acceptance              |
+| Phase 4: capability foundation (PC-0)                | Complete                                    |
+| Phase 4: preferences and feedback (PC-1)             | Complete                                    |
+| Phase 4: scoped filesystem and system open (PC-2)    | Complete                                    |
+| Phase 4: network and controlled execution (PC-3)     | Complete                                    |
+| Phase 4: embedded presentation and navigation (PC-4) | Complete                                    |
+| Phase 4: third-party marketplace admission (PC-5)    | Implementation complete; acceptance blocked |
 
 M5 local ecosystem infrastructure is complete: package scaffolding,
 inspection UI, staged lifecycle operations, rollback history, a local
@@ -252,7 +252,6 @@ pnpm typecheck
 pnpm build
 nsh test packages/plugins/calendar
 nsh test packages/plugins/clipboard-history
-nsh test packages/plugins/ui-showcase
 ```
 
 ## Decision Log

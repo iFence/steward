@@ -32,6 +32,7 @@ pub(crate) fn spawn(state: Rc<RefCell<AppState>>, cx: &mut App) -> anyhow::Resul
         crate::plugin_window::poll_processes(&state);
         handlers::drain_plugin_events(cx, &state);
         handlers::drain_requests(&state);
+        handlers::drain_deep_links(cx, &state);
         handlers::drain_update_state(cx, &state);
         handlers::drain_plugin_management_state(cx, &state);
         handlers::drain_developer_diagnostics_state(cx, &state);
