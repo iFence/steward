@@ -767,6 +767,55 @@ fn marketplace_installs_and_updates_the_exact_requested_release() {
 }
 
 #[test]
+fn marketplace_updates_rolls_back_and_removes_a_legacy_named_directory() {
+    let root = temp_root("marketplace-legacy-directory");
+    let signer = Signer::new();
+    let store = store(&root, &signer);
+    let packages = store.marketplace_dir().join("packages");
+    std::fs::create_dir_all(&packages).unwrap();
+
+    let first = signer.zip(&root, "1.0.0", 1);
+    std::fs::copy(first, packages.join("first.zip")).unwrap();
+    store.sync_marketplace().unwrap();
+    store
+        .install_from_marketplace_request(&MarketplaceRequest::exact(
+            "com.example.test",
+            "1.0.0",
+            1,
+            MarketplaceChannel::Stable,
+        ))
+        .unwrap();
+
+    let canonical = store.plugins_root().join("com.example.test");
+    let legacy = store.plugins_root().join("legacy-calendar");
+    std::fs::rename(&canonical, &legacy).unwrap();
+    std::fs::create_dir(legacy.join("dist")).unwrap();
+
+    let second = signer.zip(&root, "2.0.0", 2);
+    std::fs::copy(second, packages.join("second.zip")).unwrap();
+    store.sync_marketplace().unwrap();
+    let updated = store
+        .update_from_marketplace_request(&MarketplaceRequest::exact(
+            "com.example.test",
+            "2.0.0",
+            2,
+            MarketplaceChannel::Stable,
+        ))
+        .unwrap();
+    assert_eq!(updated.version, "2.0.0");
+    assert!(legacy.is_dir());
+    assert!(!canonical.exists());
+
+    assert_eq!(
+        store.rollback("com.example.test", None).unwrap().version,
+        "1.0.0"
+    );
+    store.remove("com.example.test").unwrap();
+    assert!(!legacy.exists());
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
 fn remote_marketplace_downloads_and_reverifies_a_signed_archive() {
     let root = temp_root("marketplace-remote");
     let signer = Signer::new();

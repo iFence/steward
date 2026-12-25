@@ -65,11 +65,15 @@ impl DoctorReport {
 pub(crate) fn diagnose(store: &PluginStore, id_or_source: &str) -> DoctorReport {
     let supplied = PathBuf::from(id_or_source);
     let source_path = supplied.exists().then_some(supplied);
-    let installed = source_path.is_none()
-        && !id_or_source.contains(['/', '\\'])
-        && store.plugins_root().join(id_or_source).is_dir();
-    let resolved =
-        source_path.or_else(|| installed.then(|| store.plugins_root().join(id_or_source)));
+    let installed_path = if source_path.is_none() && !id_or_source.contains(['/', '\\']) {
+        crate::store::installed_directory(store, id_or_source)
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    let installed = installed_path.is_some();
+    let resolved = source_path.or(installed_path);
     let mut report = DoctorReport::new(id_or_source, resolved.clone(), installed);
 
     let Some(path) = resolved else {
@@ -122,7 +126,12 @@ pub(crate) fn diagnose(store: &PluginStore, id_or_source: &str) -> DoctorReport 
         }
     }
 
-    let inspection = match store.inspect(&path) {
+    let inspection = match if installed {
+        crate::archive::prepare_installed_directory(&path)
+            .and_then(|prepared| store.inspect_prepared(&prepared))
+    } else {
+        store.inspect(&path)
+    } {
         Ok(inspection) => {
             report.checks.push(check(
                 "manifest",

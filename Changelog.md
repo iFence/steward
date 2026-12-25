@@ -10,6 +10,21 @@ Conventions:
 
 ## Unreleased
 
+- **Remote catalog CDN failover**: Steward now loads the plugin catalog from
+  the Cloudflare-backed `steward.hiaspirin.cc` endpoint first and falls back to
+  GitHub Pages when that source is unavailable or stale. Custom ordered mirrors
+  can be configured through `STEWARD_REMOTE_MARKETPLACE_URLS`, while sequence
+  rollback and changed-byte checks remain shared across all mirrors.
+- **Normal Settings window**: Settings now opens as an ordinary application
+  window and clears the launcher's topmost flag when refocused, so switching to
+  another application no longer leaves Settings floating above it.
+- **Legacy plugin updates**: Settings now recognizes older/manual plugin
+  installations whose directory name differs from the manifest ID, and update
+  can replace legacy directories that still contain extra build output such as
+  `dist/`. Update, rollback, and removal operate on the resolved installed
+  directory while still strictly validating the incoming package. Settings no
+  longer offers Update when the marketplace release belongs to a different
+  publisher key; those packages require an explicit remove and reinstall.
 - **Plugin catalog cleanup**: Removed the UI Showcase official example and its
   marketplace package. The remaining official plugins continue to cover the
   component behaviors it demonstrated.

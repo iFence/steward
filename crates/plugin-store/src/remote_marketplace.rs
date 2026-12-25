@@ -124,17 +124,31 @@ struct FetchedCatalog {
 }
 
 pub(crate) fn sync(store: &PluginStore) -> Result<RemoteMarketplaceSyncReport> {
-    let source_url = store
-        .remote_marketplace_url()
-        .context("remote marketplace URL is not configured")?
-        .to_owned();
-    let mut fetched = fetch_catalog(store, &source_url)?;
+    let sources = store.remote_marketplace_urls();
+    if sources.is_empty() {
+        anyhow::bail!("remote marketplace URLs are not configured");
+    }
+
+    let mut failures = Vec::with_capacity(sources.len());
+    for source_url in sources {
+        match sync_from_source(store, source_url) {
+            Ok(report) => return Ok(report),
+            Err(error) => failures.push(format!("{source_url}: {error:#}")),
+        }
+    }
+    anyhow::bail!(
+        "all remote marketplace sources failed:\n{}",
+        failures.join("\n")
+    )
+}
+
+fn sync_from_source(store: &PluginStore, source_url: &str) -> Result<RemoteMarketplaceSyncReport> {
+    let mut fetched = fetch_catalog(store, source_url)?;
     let catalog: RemoteCatalog =
         serde_json::from_slice(&fetched.bytes).context("parse remote marketplace catalog")?;
     let sequence = catalog.sequence;
     let metadata_path = store.marketplace_dir().join(CACHE_METADATA_FILE);
-    let previous_metadata = read_metadata(&metadata_path)
-        .filter(|metadata| metadata.source_url == fetched.metadata.source_url);
+    let previous_metadata = read_metadata(&metadata_path);
     let previous_sequence = previous_metadata
         .as_ref()
         .map(|metadata| metadata.catalog_sequence)
@@ -155,7 +169,7 @@ pub(crate) fn sync(store: &PluginStore) -> Result<RemoteMarketplaceSyncReport> {
     {
         anyhow::bail!("marketplace catalog bytes changed without advancing sequence {sequence}");
     }
-    let entries = catalog.into_entries(&source_url)?;
+    let entries = catalog.into_entries(source_url)?;
     fetched.metadata.catalog_sequence = sequence;
     if fetched.fetched || previous_sequence != sequence {
         atomic_write(&store.marketplace_dir().join(CATALOG_FILE), &fetched.bytes)?;
@@ -203,7 +217,7 @@ pub(crate) fn sync(store: &PluginStore) -> Result<RemoteMarketplaceSyncReport> {
     let index = MarketplaceIndex {
         schema_version: MARKETPLACE_SCHEMA_VERSION,
         generated_at: fetched.metadata.fetched_at,
-        remote_source: Some(source_url.clone()),
+        remote_source: Some(source_url.to_owned()),
         publishers: publisher_counts
             .into_iter()
             .map(|(key_id, package_count)| MarketplacePublisher {
@@ -219,7 +233,7 @@ pub(crate) fn sync(store: &PluginStore) -> Result<RemoteMarketplaceSyncReport> {
     )?;
 
     Ok(RemoteMarketplaceSyncReport {
-        source_url,
+        source_url: source_url.to_owned(),
         fetched: fetched.fetched,
         not_modified: fetched.not_modified,
         entries: index.entries.len(),
@@ -1014,6 +1028,152 @@ mod tests {
         let changed = store.sync_remote_marketplace().unwrap_err();
         assert!(format!("{changed:#}").contains("changed without advancing sequence"));
         assert_eq!(store.marketplace().unwrap().entries.len(), 1);
+        server.join().unwrap();
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn catalog_sync_falls_back_to_the_next_source() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let catalog = serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": 1,
+            "generatedAt": "2026-12-24T00:00:00Z",
+            "sequence": 7,
+            "channel": "stable",
+            "entries": [{
+                "id": "com.example.remote",
+                "name": "Remote Test",
+                "version": "1.2.3",
+                "build": 7,
+                "minHostVersion": "1.1.0",
+                "artifactUrl": "https://plugins.example.test/plugin.zip",
+                "artifactSha256": "a".repeat(64),
+                "artifactSize": 8,
+                "packageSha256": "b".repeat(64),
+                "publisherKeyId": "SHA256:test-publisher",
+                "capabilities": [],
+                "channel": "stable",
+                "publishedAt": "2026-12-24T00:00:00Z",
+                "revoked": false
+            }]
+        }))
+        .unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_request(&mut stream);
+            assert!(request.starts_with("GET /primary/catalog.json "));
+            write_response(
+                &mut stream,
+                "503 Service Unavailable",
+                "text/plain",
+                None,
+                b"unavailable",
+            );
+
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_request(&mut stream);
+            assert!(request.starts_with("GET /fallback/catalog.json "));
+            write_response(&mut stream, "200 OK", "application/json", None, &catalog);
+        });
+
+        let root = std::env::temp_dir().join(format!(
+            "steward-remote-marketplace-fallback-{}-{}",
+            std::process::id(),
+            crate::unique_suffix()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let primary = format!("http://{address}/primary/catalog.json");
+        let fallback = format!("http://{address}/fallback/catalog.json");
+        let store = PluginStore::open(
+            crate::PluginStoreConfig::new(
+                root.join("data"),
+                root.join("data").join("plugins"),
+                Vec::new(),
+            )
+            .with_remote_marketplace_urls(vec![primary, fallback.clone()]),
+        )
+        .unwrap();
+
+        let report = store.sync_remote_marketplace().unwrap();
+        assert_eq!(report.source_url, fallback);
+        assert!(report.fetched);
+        assert_eq!(
+            store.marketplace().unwrap().remote_source,
+            Some(report.source_url)
+        );
+        server.join().unwrap();
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn catalog_sequence_cannot_roll_back_across_sources() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let catalog = |sequence| {
+            serde_json::to_vec(&serde_json::json!({
+                "schemaVersion": 1,
+                "generatedAt": "2026-12-24T00:00:00Z",
+                "sequence": sequence,
+                "channel": "stable",
+                "entries": [{
+                    "id": "com.example.remote",
+                    "name": "Remote Test",
+                    "version": "1.2.3",
+                    "build": 7,
+                    "minHostVersion": "1.1.0",
+                    "artifactUrl": "https://plugins.example.test/plugin.zip",
+                    "artifactSha256": "a".repeat(64),
+                    "artifactSize": 8,
+                    "packageSha256": "b".repeat(64),
+                    "publisherKeyId": "SHA256:test-publisher",
+                    "capabilities": [],
+                    "channel": "stable",
+                    "publishedAt": "2026-12-24T00:00:00Z",
+                    "revoked": false
+                }]
+            }))
+            .unwrap()
+        };
+        let newer = catalog(3);
+        let older = catalog(2);
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_request(&mut stream);
+            assert!(request.starts_with("GET /primary/catalog.json "));
+            write_response(&mut stream, "200 OK", "application/json", None, &newer);
+
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_request(&mut stream);
+            assert!(request.starts_with("GET /fallback/catalog.json "));
+            write_response(&mut stream, "200 OK", "application/json", None, &older);
+        });
+
+        let root = std::env::temp_dir().join(format!(
+            "steward-remote-marketplace-rollback-{}-{}",
+            std::process::id(),
+            crate::unique_suffix()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let data_dir = root.join("data");
+        let plugins_dir = data_dir.join("plugins");
+        let primary = format!("http://{address}/primary/catalog.json");
+        let fallback = format!("http://{address}/fallback/catalog.json");
+        let primary_store = PluginStore::open(
+            crate::PluginStoreConfig::new(data_dir.clone(), plugins_dir.clone(), Vec::new())
+                .with_remote_marketplace_urls(vec![primary]),
+        )
+        .unwrap();
+        primary_store.sync_remote_marketplace().unwrap();
+        drop(primary_store);
+
+        let fallback_store = PluginStore::open(
+            crate::PluginStoreConfig::new(data_dir, plugins_dir, Vec::new())
+                .with_remote_marketplace_urls(vec![fallback]),
+        )
+        .unwrap();
+        let error = fallback_store.sync_remote_marketplace().unwrap_err();
+        assert!(format!("{error:#}").contains("older than cached sequence"));
         server.join().unwrap();
         std::fs::remove_dir_all(root).ok();
     }

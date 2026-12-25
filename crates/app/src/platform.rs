@@ -40,8 +40,9 @@ mod windows {
         UI::WindowsAndMessaging::{
             DefWindowProcW, GetClientRect, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo,
             GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
-            SetForegroundWindow, SetWindowPos, ShowWindow, GUITHREADINFO, HTCAPTION, HWND_TOPMOST,
-            SWP_NOACTIVATE, SW_HIDE, SW_SHOW, WM_CHAR, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_SYSCHAR,
+            SetForegroundWindow, SetWindowPos, ShowWindow, GUITHREADINFO, HTCAPTION,
+            HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOW,
+            WM_CHAR, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_SYSCHAR,
         },
     };
 
@@ -431,7 +432,36 @@ mod windows {
     /// read are the backdrop, never the launcher itself), at the rect where
     /// the bar will sit.
     pub fn show(window: &Window, width: f32, height: f32) -> Option<f32> {
-        show_target(capture(window)?, width, height)
+        let backdrop = show_target(capture(window)?, width, height)?;
+        // GPUI Fast 0.1.23 presents before showing windows that it opens
+        // itself. Plugin host windows start hidden so Steward can place them
+        // on the monitor under the cursor first, which bypasses that path.
+        // Ask GPUI to present the already-drawn first frame now; otherwise
+        // the Win32 window can become visible with an empty black surface.
+        window.activate_window();
+        Some(backdrop)
+    }
+
+    /// Present an ordinary application window without giving it launcher-only
+    /// positioning or topmost behavior. Re-showing Settings clears a previous
+    /// topmost flag before restoring focus.
+    pub fn show_normal(window: &Window) {
+        let Some(hwnd) = hwnd(window) else {
+            return;
+        };
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                HWND_NOTOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+            ShowWindow(hwnd, SW_SHOW);
+            focus_for_keyboard(hwnd);
+        }
     }
 
     /// Show and position a captured native window. Call this after leaving
@@ -932,6 +962,8 @@ mod stub {
     pub fn show(window: &Window, width: f32, height: f32) -> Option<f32> {
         show_target(capture(window)?, width, height)
     }
+
+    pub fn show_normal(_window: &Window) {}
 
     pub fn show_target(_target: WindowTarget, _width: f32, _height: f32) -> Option<f32> {
         WINDOW_VISIBLE.store(true, Ordering::Relaxed);

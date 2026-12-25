@@ -171,17 +171,24 @@ The client can consume a CI-generated, versioned `catalog.json` without a
 dynamic marketplace API. The schema is
 [`contracts/plugin-marketplace-catalog-v1.schema.json`](../contracts/plugin-marketplace-catalog-v1.schema.json).
 
-The default source is:
+The default sources are tried in this order:
 
 ```text
+https://steward.hiaspirin.cc/data/plugins/catalog.json
 https://ifence.github.io/awesome-steward-plugins/catalog.json
 ```
+
+The first address is the Cloudflare-backed distribution endpoint. GitHub Pages
+remains as a second source for fresh installations when the primary endpoint
+cannot be reached.
 
 The source repository and submission workflow are at
 <https://github.com/iFence/awesome-steward-plugins>. Its `main` branch requires
 the `Validate marketplace` status check before merge.
 
-Override it with `STEWARD_REMOTE_MARKETPLACE_URL`, or for CLI commands:
+Override one source with `STEWARD_REMOTE_MARKETPLACE_URL`, or provide an ordered
+comma-separated list with `STEWARD_REMOTE_MARKETPLACE_URLS`. CLI commands still
+accept a single explicit source:
 
 ```powershell
 steward-plugin --marketplace-url https://plugins.example/catalog.json `
@@ -192,7 +199,10 @@ Remote refresh:
 
 - limits the catalog to 4 MiB and rejects unknown schema versions;
 - sends `If-None-Match` and `If-Modified-Since` when a previous cache exists;
-- keeps the last valid catalog when the network fails;
+- tries each configured source in order and keeps the last valid catalog when
+  every source fails;
+- applies sequence rollback and changed-bytes checks across mirrors, not only
+  against the source that last succeeded;
 - downloads packages only when the user installs or updates;
 - verifies the ZIP SHA-256 and size from the catalog before NSH re-verifies
   signature, trust, manifest/package identity, policy, and capabilities;

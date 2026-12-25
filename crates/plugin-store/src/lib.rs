@@ -64,6 +64,8 @@ pub const MAX_HISTORY_VERSIONS: usize = 5;
 /// private host storage, keyed by plugin ID.
 pub const PLUGIN_DATA_DIR: &str = "nsh-data";
 pub const DEFAULT_REMOTE_MARKETPLACE_URL: &str =
+    "https://steward.hiaspirin.cc/data/plugins/catalog.json";
+pub const FALLBACK_REMOTE_MARKETPLACE_URL: &str =
     "https://ifence.github.io/awesome-steward-plugins/catalog.json";
 
 #[derive(Debug, Clone)]
@@ -72,7 +74,7 @@ pub struct PluginStoreConfig {
     pub plugins_root: PathBuf,
     pub trust_roots: Vec<String>,
     pub developer_mode: bool,
-    pub remote_marketplace_url: Option<String>,
+    pub remote_marketplace_urls: Vec<String>,
 }
 
 impl PluginStoreConfig {
@@ -86,12 +88,7 @@ impl PluginStoreConfig {
             plugins_root: plugins_root.into(),
             trust_roots,
             developer_mode: false,
-            remote_marketplace_url: Some(
-                std::env::var("STEWARD_REMOTE_MARKETPLACE_URL")
-                    .ok()
-                    .filter(|value| !value.trim().is_empty())
-                    .unwrap_or_else(|| DEFAULT_REMOTE_MARKETPLACE_URL.into()),
-            ),
+            remote_marketplace_urls: remote_marketplace_urls_from_env(),
         }
     }
 
@@ -101,9 +98,44 @@ impl PluginStoreConfig {
     }
 
     pub fn with_remote_marketplace_url(mut self, url: Option<String>) -> Self {
-        self.remote_marketplace_url = url;
+        self.remote_marketplace_urls = url.into_iter().collect();
         self
     }
+
+    pub fn with_remote_marketplace_urls(mut self, urls: Vec<String>) -> Self {
+        self.remote_marketplace_urls = normalize_remote_marketplace_urls(urls);
+        self
+    }
+}
+
+fn remote_marketplace_urls_from_env() -> Vec<String> {
+    if let Ok(value) = std::env::var("STEWARD_REMOTE_MARKETPLACE_URLS") {
+        let urls = normalize_remote_marketplace_urls(value.split(',').map(str::to_owned));
+        if !urls.is_empty() {
+            return urls;
+        }
+    }
+    if let Ok(value) = std::env::var("STEWARD_REMOTE_MARKETPLACE_URL") {
+        let value = value.trim();
+        if !value.is_empty() {
+            return vec![value.to_owned()];
+        }
+    }
+    vec![
+        DEFAULT_REMOTE_MARKETPLACE_URL.to_owned(),
+        FALLBACK_REMOTE_MARKETPLACE_URL.to_owned(),
+    ]
+}
+
+fn normalize_remote_marketplace_urls(urls: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut normalized = Vec::new();
+    for url in urls {
+        let url = url.trim();
+        if !url.is_empty() && !normalized.iter().any(|existing| existing == url) {
+            normalized.push(url.to_owned());
+        }
+    }
+    normalized
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -218,7 +250,14 @@ impl PluginStore {
     }
 
     pub fn remote_marketplace_url(&self) -> Option<&str> {
-        self.config.remote_marketplace_url.as_deref()
+        self.config
+            .remote_marketplace_urls
+            .first()
+            .map(String::as_str)
+    }
+
+    pub fn remote_marketplace_urls(&self) -> &[String] {
+        &self.config.remote_marketplace_urls
     }
 
     pub fn inspect(&self, path: &Path) -> Result<PackageInspection> {

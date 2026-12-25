@@ -151,7 +151,7 @@ pub(crate) fn open_settings_window(
 ) {
     if let Some(handle) = state.borrow().settings_window {
         let _ = handle.update(cx, |_, window, cx| {
-            platform::show(window, 760.0, 560.0);
+            platform::show_normal(window);
             cx.activate(true);
         });
         return;
@@ -179,6 +179,7 @@ pub(crate) fn open_settings_window(
             focus: true,
             is_resizable: true,
             window_background: WindowBackgroundAppearance::Opaque,
+            kind: WindowKind::Normal,
             ..Default::default()
         },
         move |window, cx| {
@@ -198,7 +199,7 @@ pub(crate) fn open_settings_window(
                 state.settings_window = Some(handle);
             });
             let _ = handle.update(cx, |_, window, cx| {
-                platform::show(window, 760.0, 560.0);
+                platform::show_normal(window);
                 cx.activate(true);
             });
         }

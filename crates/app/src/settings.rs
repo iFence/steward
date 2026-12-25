@@ -1258,6 +1258,13 @@ fn render_plugins(
                     && !entry.revoked
                     && marketplace_entry_is_compatible(entry)
                     && marketplace_entry_is_newer(entry, &plugin.manifest.version, installed_build)
+                    && marketplace_publisher_matches(
+                        plugin
+                            .inspection
+                            .as_ref()
+                            .and_then(|inspection| inspection.publisher_key_id.as_deref()),
+                        &entry.publisher_key_id,
+                    )
             })
             .max_by(|left, right| {
                 compare_versions(&left.version, &right.version)
@@ -1759,6 +1766,14 @@ fn marketplace_entry_is_newer(
     version_order.is_gt() || (version_order.is_eq() && entry.build > installed_build)
 }
 
+fn marketplace_publisher_matches(
+    installed_publisher: Option<&str>,
+    candidate_publisher: &str,
+) -> bool {
+    installed_publisher
+        .is_some_and(|publisher| !publisher.is_empty() && publisher == candidate_publisher)
+}
+
 /// One line naming what the plugin needs access to. The decision itself is
 /// made in the consent dialog on first launch.
 fn render_marketplace_access(
@@ -2114,21 +2129,11 @@ fn open_remove_plugin_dialog(
         "plugin",
         &plugin_name,
     );
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, _, _cx| {
         dialog
             .title(title.clone())
             .close_button(true)
             .w(px(460.0))
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(replace_placeholder(
-                        i18n.translate("settings-plugin-remove-description"),
-                        "plugin",
-                        &plugin_name,
-                    )),
-            )
             .footer(
                 DialogFooter::new()
                     .justify_end()
@@ -2988,6 +2993,19 @@ mod tests {
             ),
             "Repository Author"
         );
+    }
+
+    #[test]
+    fn marketplace_updates_require_the_installed_publisher() {
+        assert!(marketplace_publisher_matches(
+            Some("6d1eab8616ff0aea"),
+            "6d1eab8616ff0aea"
+        ));
+        assert!(!marketplace_publisher_matches(
+            Some("698f6c20c98ffa4d"),
+            "6d1eab8616ff0aea"
+        ));
+        assert!(!marketplace_publisher_matches(None, "6d1eab8616ff0aea"));
     }
 
     #[test]

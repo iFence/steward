@@ -36,6 +36,37 @@ pub(crate) fn prepare_source(path: &Path) -> Result<PreparedPackage> {
     }
 }
 
+/// Read the two distribution files from an existing installation without
+/// requiring the directory to contain only those files. Legacy/dev-installed
+/// plugins may still have a local `dist/` directory that must not block
+/// update, rollback, inspection, or removal.
+pub(crate) fn prepare_installed_directory(path: &Path) -> Result<PreparedPackage> {
+    for name in [MANIFEST_FILE, PACKAGE_FILE] {
+        let file = path.join(name);
+        let metadata = std::fs::symlink_metadata(&file)
+            .with_context(|| format!("inspect installed plugin file {}", file.display()))?;
+        if !metadata.file_type().is_file() {
+            anyhow::bail!(
+                "installed plugin file {} must be a regular file",
+                file.display()
+            );
+        }
+    }
+    let manifest = load_manifest(path)?;
+    let package_path = path.join(PACKAGE_FILE);
+    let metadata = std::fs::metadata(&package_path)
+        .with_context(|| format!("inspect {}", package_path.display()))?;
+    if metadata.len() > MAX_PACKAGE_BYTES {
+        anyhow::bail!(
+            "plugin package is larger than the {} MiB policy limit",
+            MAX_PACKAGE_BYTES / 1024 / 1024
+        );
+    }
+    let package =
+        std::fs::read(&package_path).with_context(|| format!("read {}", package_path.display()))?;
+    Ok(finish(manifest, package))
+}
+
 fn prepare_directory(path: &Path) -> Result<PreparedPackage> {
     let entries = std::fs::read_dir(path)
         .with_context(|| format!("read plugin directory {}", path.display()))?

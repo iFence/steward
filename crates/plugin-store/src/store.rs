@@ -24,10 +24,11 @@ pub(crate) fn install(
     let plugin_id = inspection.app_id.clone();
     ensure_plugin_id(&plugin_id)?;
 
-    let active = store.plugins_root().join(&plugin_id);
-    if mode == ActivationMode::Update && !active.exists() {
+    let existing_directory = installed_directory(store, &plugin_id)?;
+    if mode == ActivationMode::Update && existing_directory.is_none() {
         anyhow::bail!("plugin '{plugin_id}' is not installed; use install instead of update");
     }
+    let active = existing_directory.unwrap_or_else(|| store.plugins_root().join(&plugin_id));
     let previous = if active.exists() {
         if !active.is_dir() {
             anyhow::bail!(
@@ -35,7 +36,7 @@ pub(crate) fn install(
                 active.display()
             );
         }
-        let previous_inspection = store.inspect(&active)?;
+        let previous_inspection = inspect_installed(store, &active)?;
         if inspection.publisher_key_id != previous_inspection.publisher_key_id {
             anyhow::bail!(
                 "plugin '{}' publisher changed from '{}' to '{}'; removal is required before changing publishers",
@@ -187,7 +188,7 @@ pub(crate) fn list_installed(store: &PluginStore) -> Vec<InstalledPlugin> {
             Err(_) => continue,
         };
         let package_path = directory.join(steward_plugin_registry::PACKAGE_FILE);
-        let (inspection, error) = match store.inspect(&directory) {
+        let (inspection, error) = match inspect_installed(store, &directory) {
             Ok(inspection) => (Some(inspection), None),
             Err(error) => (None, Some(format!("{error:#}"))),
         };
@@ -219,11 +220,9 @@ pub(crate) fn history(store: &PluginStore, plugin_id: &str) -> Result<Vec<Histor
 
 pub(crate) fn remove(store: &PluginStore, plugin_id: &str) -> Result<PluginOperation> {
     ensure_plugin_id(plugin_id)?;
-    let active = store.plugins_root().join(plugin_id);
-    if !active.exists() {
-        anyhow::bail!("plugin '{plugin_id}' is not installed");
-    }
-    let inspection = store.inspect(&active)?;
+    let active = installed_directory(store, plugin_id)?
+        .context(format!("plugin '{plugin_id}' is not installed"))?;
+    let inspection = inspect_installed(store, &active)?;
     let destination = history_path(
         store,
         plugin_id,
@@ -272,11 +271,9 @@ pub(crate) fn rollback(
     requested_version: Option<&str>,
 ) -> Result<PluginOperation> {
     ensure_plugin_id(plugin_id)?;
-    let active = store.plugins_root().join(plugin_id);
-    if !active.is_dir() {
-        anyhow::bail!("plugin '{plugin_id}' is not installed");
-    }
-    let current_inspection = store.inspect(&active)?;
+    let active = installed_directory(store, plugin_id)?
+        .context(format!("plugin '{plugin_id}' is not installed"))?;
+    let current_inspection = inspect_installed(store, &active)?;
     let mut state = load_state(store)?;
     let record = state
         .plugins
@@ -297,7 +294,7 @@ pub(crate) fn rollback(
     };
     let selected = record.history[selected_index].clone();
     let source = path_from_record(store, &selected)?;
-    let selected_inspection = store.inspect(&source)?;
+    let selected_inspection = inspect_installed(store, &source)?;
     ensure_installable(&selected_inspection)?;
     let added_capabilities = added_capabilities(Some(&current_inspection), &selected_inspection);
     let consent_required = !added_capabilities.is_empty();
@@ -369,6 +366,55 @@ pub(crate) fn refresh_route_cache(store: &PluginStore) -> Result<()> {
     let mut registry = Registry::open_with_root(store.data_dir(), store.plugins_root())?;
     registry.scan()?;
     Ok(())
+}
+
+/// Resolve an installed plugin even when an older/manual installation used a
+/// directory name different from its manifest ID. New installs use the
+/// canonical `<plugin-id>` directory, while existing directories are replaced
+/// in place so update, rollback, and removal keep working.
+pub(crate) fn installed_directory(store: &PluginStore, plugin_id: &str) -> Result<Option<PathBuf>> {
+    let canonical = store.plugins_root().join(plugin_id);
+    if canonical.is_dir() {
+        return Ok(Some(canonical));
+    }
+    if canonical.exists() {
+        anyhow::bail!(
+            "installed plugin path is not a directory: {}",
+            canonical.display()
+        );
+    }
+
+    let mut matches = Vec::new();
+    for entry in std::fs::read_dir(store.plugins_root())
+        .with_context(|| format!("read {}", store.plugins_root().display()))?
+        .flatten()
+    {
+        let directory = entry.path();
+        if !directory.is_dir() {
+            continue;
+        }
+        if load_manifest(&directory).is_ok_and(|manifest| manifest.id == plugin_id) {
+            matches.push(directory);
+        }
+    }
+    matches.sort();
+    match matches.len() {
+        0 => Ok(None),
+        1 => Ok(matches.pop()),
+        count => anyhow::bail!(
+            "plugin '{plugin_id}' has {count} installed directories: {}",
+            matches
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+fn inspect_installed(store: &PluginStore, directory: &Path) -> Result<PackageInspection> {
+    let prepared = crate::archive::prepare_installed_directory(directory)?;
+    store.inspect_prepared(&prepared)
 }
 
 fn ensure_installable(inspection: &PackageInspection) -> Result<()> {
