@@ -199,11 +199,14 @@ fn store(root: &Path, signer: &Signer) -> PluginStore {
 }
 
 fn store_with_roots(root: &Path, roots: &[String]) -> PluginStore {
-    PluginStore::open(PluginStoreConfig::new(
-        root.join("data"),
-        root.join("data").join("plugins"),
-        roots.to_vec(),
-    ))
+    PluginStore::open(
+        PluginStoreConfig::new(
+            root.join("data"),
+            root.join("data").join("plugins"),
+            roots.to_vec(),
+        )
+        .with_catalog_trust_roots(Vec::new()),
+    )
     .unwrap()
 }
 
@@ -645,6 +648,7 @@ fn developer_replacement_accepts_the_same_build_without_weakening_verification()
             root.join("data").join("plugins"),
             vec![signer.root_base64.clone()],
         )
+        .with_catalog_trust_roots(Vec::new())
         .with_developer_mode(true),
     )
     .unwrap();
@@ -823,11 +827,14 @@ fn remote_marketplace_downloads_and_reverifies_a_signed_archive() {
     let zip = signer.zip(&root, "3.0.0", 3);
     let archive = std::fs::read(&zip).unwrap();
     let artifact_sha256 = format!("{:x}", Sha256::digest(&archive));
-    let package_sha256 = PluginStore::open(PluginStoreConfig::new(
-        root.join("inspection-data"),
-        root.join("inspection-data").join("plugins"),
-        vec![signer.root_base64.clone()],
-    ))
+    let package_sha256 = PluginStore::open(
+        PluginStoreConfig::new(
+            root.join("inspection-data"),
+            root.join("inspection-data").join("plugins"),
+            vec![signer.root_base64.clone()],
+        )
+        .with_catalog_trust_roots(Vec::new()),
+    )
     .unwrap()
     .inspect(&zip)
     .unwrap()
@@ -896,6 +903,7 @@ fn remote_marketplace_downloads_and_reverifies_a_signed_archive() {
             data_dir.join("plugins"),
             vec![signer.root_base64.clone(), local_signer.root_base64.clone()],
         )
+        .with_catalog_trust_roots(Vec::new())
         .with_remote_marketplace_url(Some(format!("http://{address}/catalog.json"))),
     )
     .unwrap();

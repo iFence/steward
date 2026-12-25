@@ -1163,6 +1163,7 @@ mod tests {
                 root.join("data").join("plugins"),
                 Vec::new(),
             )
+            .with_catalog_trust_roots(Vec::new())
             .with_remote_marketplace_url(Some(format!("http://{address}/catalog.json"))),
         )
         .unwrap();
@@ -1260,6 +1261,7 @@ mod tests {
                 root.join("data").join("plugins"),
                 Vec::new(),
             )
+            .with_catalog_trust_roots(Vec::new())
             .with_remote_marketplace_urls(vec![primary, fallback.clone()]),
         )
         .unwrap();
@@ -1330,6 +1332,7 @@ mod tests {
         let fallback = format!("http://{address}/fallback/catalog.json");
         let primary_store = PluginStore::open(
             crate::PluginStoreConfig::new(data_dir.clone(), plugins_dir.clone(), Vec::new())
+                .with_catalog_trust_roots(Vec::new())
                 .with_remote_marketplace_urls(vec![primary]),
         )
         .unwrap();
@@ -1338,6 +1341,7 @@ mod tests {
 
         let fallback_store = PluginStore::open(
             crate::PluginStoreConfig::new(data_dir, plugins_dir, Vec::new())
+                .with_catalog_trust_roots(Vec::new())
                 .with_remote_marketplace_urls(vec![fallback]),
         )
         .unwrap();
