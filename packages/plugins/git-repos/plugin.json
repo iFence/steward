@@ -15,7 +15,33 @@
         "description": "Limits recursive repository discovery below the selected folder.",
         "type": "text",
         "default": "24",
-        "maxLength": 2
+        "maxLength": 2,
+        "localizations": {
+          "zh": {
+            "title": "最大扫描深度",
+            "description": "限制在所选文件夹下方递归查找仓库的深度。"
+          },
+          "de": {
+            "title": "Maximale Suchtiefe",
+            "description": "Begrenzt die rekursive Repository-Suche unterhalb des ausgewählten Ordners."
+          },
+          "fr": {
+            "title": "Profondeur d'analyse maximale",
+            "description": "Limite la recherche récursive des dépôts sous le dossier sélectionné."
+          },
+          "ja": {
+            "title": "最大検索深度",
+            "description": "選択したフォルダーより下でリポジトリを再帰検索する深さを制限します。"
+          },
+          "ko": {
+            "title": "최대 검색 깊이",
+            "description": "선택한 폴더 아래에서 리포지토리를 재귀 검색하는 깊이를 제한합니다."
+          },
+          "ru": {
+            "title": "Максимальная глубина поиска",
+            "description": "Ограничивает глубину рекурсивного поиска репозиториев в выбранной папке."
+          }
+        }
       }
     ]
   },

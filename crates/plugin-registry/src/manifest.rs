@@ -3,6 +3,7 @@
 //! The manifest contains only routing metadata. Executable code and native
 //! capabilities live in the signed NSH package referenced by `package`.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
@@ -281,6 +282,8 @@ pub struct PluginPreferenceField {
     pub max_length: Option<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<PluginPreferenceOption>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub localizations: BTreeMap<String, PreferenceFieldLocalization>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -306,7 +309,57 @@ pub struct PluginPreferenceOption {
     pub label: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreferenceFieldLocalization {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub options: BTreeMap<String, String>,
+}
+
 impl PluginPreferenceField {
+    pub fn localization_for(&self, locale: &str) -> Option<&PreferenceFieldLocalization> {
+        let normalized = locale.trim().replace('_', "-");
+        let primary = normalized.split('-').next().unwrap_or(&normalized);
+        self.localizations
+            .iter()
+            .find(|(key, _)| key.replace('_', "-").eq_ignore_ascii_case(&normalized))
+            .or_else(|| {
+                self.localizations.iter().find(|(key, _)| {
+                    key.split(['-', '_'])
+                        .next()
+                        .is_some_and(|candidate| candidate.eq_ignore_ascii_case(primary))
+                })
+            })
+            .map(|(_, localization)| localization)
+    }
+
+    pub fn localized_title(&self, locale: &str) -> &str {
+        self.localization_for(locale)
+            .and_then(|localization| localization.title.as_deref())
+            .unwrap_or(&self.title)
+    }
+
+    pub fn localized_description(&self, locale: &str) -> Option<&str> {
+        self.localization_for(locale)
+            .and_then(|localization| localization.description.as_deref())
+            .or(self.description.as_deref())
+    }
+
+    pub fn localized_option_label<'a>(
+        &'a self,
+        locale: &str,
+        option: &'a PluginPreferenceOption,
+    ) -> &'a str {
+        self.localization_for(locale)
+            .and_then(|localization| localization.options.get(&option.value))
+            .map(String::as_str)
+            .unwrap_or(&option.label)
+    }
+
     fn validate(&self) -> Result<(), ManifestError> {
         if !valid_preference_key(&self.key) {
             return Err(ManifestError(format!(
@@ -366,6 +419,59 @@ impl PluginPreferenceField {
         }
         if let Some(default) = &self.default {
             self.validate_value(default)?;
+        }
+        let option_values = self
+            .options
+            .iter()
+            .map(|option| option.value.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        for (locale, localization) in &self.localizations {
+            if locale.is_empty()
+                || locale.len() > 35
+                || !locale
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                || !locale
+                    .bytes()
+                    .next()
+                    .is_some_and(|byte| byte.is_ascii_alphabetic())
+            {
+                return Err(ManifestError(format!(
+                    "preference '{}' has invalid localization locale '{}'",
+                    self.key, locale
+                )));
+            }
+            if localization
+                .title
+                .as_ref()
+                .is_some_and(|title| title.trim().is_empty() || title.len() > MAX_PREFERENCE_TEXT)
+            {
+                return Err(ManifestError(format!(
+                    "preference '{}' has an invalid {locale} title",
+                    self.key
+                )));
+            }
+            if localization
+                .description
+                .as_ref()
+                .is_some_and(|description| description.len() > MAX_PREFERENCE_TEXT)
+            {
+                return Err(ManifestError(format!(
+                    "preference '{}' has an invalid {locale} description",
+                    self.key
+                )));
+            }
+            for (value, label) in &localization.options {
+                if !option_values.contains(value.as_str())
+                    || label.trim().is_empty()
+                    || label.len() > MAX_PREFERENCE_TEXT
+                {
+                    return Err(ManifestError(format!(
+                        "preference '{}' has an invalid {locale} option label for '{}'",
+                        self.key, value
+                    )));
+                }
+            }
         }
         Ok(())
     }
@@ -751,6 +857,16 @@ mod tests {
                     "title": "Theme",
                     "type": "select",
                     "default": "system",
+                    "localizations": {
+                        "zh": {
+                            "title": "主题",
+                            "description": "选择界面主题",
+                            "options": {
+                                "system": "跟随系统",
+                                "dark": "深色"
+                            }
+                        }
+                    },
                     "options": [
                         { "value": "system", "label": "System" },
                         { "value": "dark", "label": "Dark" }
@@ -784,6 +900,14 @@ mod tests {
         assert!(preferences
             .validate_value("theme", &serde_json::json!("unknown"))
             .is_err());
+        let theme = preferences.field("theme").unwrap();
+        assert_eq!(theme.localized_title("zh-CN"), "主题");
+        assert_eq!(theme.localized_description("zh-CN"), Some("选择界面主题"));
+        assert_eq!(
+            theme.localized_option_label("zh-CN", &theme.options[0]),
+            "跟随系统"
+        );
+        assert_eq!(theme.localized_title("fr"), "Theme");
     }
 
     #[test]
@@ -809,6 +933,7 @@ mod tests {
                             label: "Dark".into(),
                         },
                     ],
+                    localizations: BTreeMap::new(),
                 },
                 PluginPreferenceField {
                     key: "apiToken".into(),
@@ -819,6 +944,7 @@ mod tests {
                     required: true,
                     max_length: Some(128),
                     options: Vec::new(),
+                    localizations: BTreeMap::new(),
                 },
             ],
             migrations: vec![PreferenceMigration {
@@ -837,6 +963,35 @@ mod tests {
         assert_eq!(
             stored.get("theme"),
             Some(&serde_json::json!("removed-option"))
+        );
+    }
+
+    #[test]
+    fn official_plugin_manifests_validate_localized_preferences() {
+        let calendar: PluginManifest = serde_json::from_str(include_str!(
+            "../../../packages/plugins/calendar/plugin.json"
+        ))
+        .unwrap();
+        calendar.validate().unwrap();
+        let week_start = calendar.preferences.field("weekStartsOn").unwrap();
+        assert_eq!(week_start.localized_title("zh"), "每周起始日");
+        assert_eq!(
+            week_start.localized_option_label("zh", &week_start.options[0]),
+            "星期一"
+        );
+
+        let git_repos: PluginManifest = serde_json::from_str(include_str!(
+            "../../../packages/plugins/git-repos/plugin.json"
+        ))
+        .unwrap();
+        git_repos.validate().unwrap();
+        assert_eq!(
+            git_repos
+                .preferences
+                .field("scanDepth")
+                .unwrap()
+                .localized_title("fr"),
+            "Profondeur d'analyse maximale"
         );
     }
 }

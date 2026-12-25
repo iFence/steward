@@ -83,12 +83,41 @@ declared. Supported `type` values are:
 | `application` | absolute local executable path |
 
 Each field requires a stable lowercase `key` and a `title`. Optional properties
-are `description`, `default`, `required`, `maxLength`, and `options`.
+are `description`, `default`, `required`, `maxLength`, `options`, and
+`localizations`.
 `maxLength` applies to text and path fields and is capped at 4096 bytes.
 Relative paths, UNC paths, NUL characters, and `..` components are rejected.
 Folder and application host access remains governed by the filesystem and
 system-open capabilities; storing the preference alone does not grant file
 access or an allowed launch target.
+
+Localized field text uses language codes such as `zh`, `fr`, or `zh-CN`.
+Steward matches the active language first, then falls back to its primary
+language tag and finally to the required English `title`, `description`, and
+option labels:
+
+```json
+{
+  "key": "weekStartsOn",
+  "title": "Week starts on",
+  "description": "Choose whether calendar weeks begin on Monday or Sunday.",
+  "type": "select",
+  "options": [
+    { "value": "monday", "label": "Monday" },
+    { "value": "sunday", "label": "Sunday" }
+  ],
+  "localizations": {
+    "zh": {
+      "title": "每周起始日",
+      "description": "选择每周从星期一还是星期日开始。",
+      "options": { "monday": "星期一", "sunday": "星期日" }
+    }
+  }
+}
+```
+
+Localized option keys must name declared option values. Localization text is
+bounded by the same 4096-byte limit as the default field text.
 
 Stored values are keyed by plugin ID and survive updates. If a schema renames a
 key, declare an idempotent migration:

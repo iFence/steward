@@ -38,14 +38,16 @@ use crate::{
     developer_diagnostics::DeveloperDiagnosticsPort,
     i18n::Localization,
     plugin_management::{
-        PluginCapabilityAuditSnapshot, PluginCapabilitySnapshot, PluginManagementPort,
-        PluginManagementSnapshot,
+        MarketplaceRefreshStatus, PluginCapabilityAuditSnapshot, PluginCapabilitySnapshot,
+        PluginManagementPort, PluginManagementSnapshot,
     },
     services::{AppServices, WindowCommand},
     updates::{localized_release_notes, UpdateState},
 };
 use steward_plugin_contract::CapabilityDescriptor;
-use steward_plugin_registry::PluginPreferenceKind;
+use steward_plugin_registry::{
+    PluginPreferenceField, PluginPreferenceKind, PluginPreferenceOption,
+};
 use steward_plugin_store::{
     InstalledPlugin, MarketplaceChannel, MarketplaceEntry, MarketplaceRequest, MarketplaceSource,
 };
@@ -566,8 +568,12 @@ impl Render for StewardSettings {
         let developer_diagnostics = services.developer_diagnostics();
         let plugin_i18n = self.i18n.clone();
         let plugin_search = self.plugin_search.clone();
-        let plugin_preference_groups =
-            render_plugin_preferences(plugin_port.clone(), &plugin_snapshot);
+        let plugin_preference_groups = render_plugin_preferences(
+            plugin_port.clone(),
+            &plugin_snapshot,
+            &self.i18n,
+            &self.language,
+        );
         Settings::new(SharedString::from(format!(
             "steward-settings-{}",
             self.language
@@ -699,11 +705,12 @@ impl Render for StewardSettings {
                 ),
             SettingPage::new(self.i18n.translate("settings-plugins"))
                 .icon(Icon::new(IconName::Puzzle))
+                .description(self.i18n.translate("settings-plugins-description"))
                 .group(SettingGroup::new().item(SettingItem::render({
-                    let port = plugin_port;
-                    let snapshot = plugin_snapshot;
+                    let port = plugin_port.clone();
+                    let snapshot = plugin_snapshot.clone();
                     let developer_diagnostics = developer_diagnostics.clone();
-                    let i18n = plugin_i18n;
+                    let i18n = plugin_i18n.clone();
                     let plugin_search = plugin_search.clone();
                     let plugin_settings = view.clone();
                     move |_options, _window, cx| {
@@ -718,7 +725,25 @@ impl Render for StewardSettings {
                         )
                     }
                 })))
-                .groups(plugin_preference_groups),
+                .groups(plugin_preference_groups)
+                .group(SettingGroup::new().item(SettingItem::render({
+                    let port = plugin_port;
+                    let snapshot = plugin_snapshot;
+                    let i18n = plugin_i18n;
+                    let plugin_search = plugin_search;
+                    move |_options, _window, cx| {
+                        let query = plugin_search.read(cx).value().trim().to_lowercase();
+                        render_marketplace(
+                            port.clone(),
+                            &snapshot,
+                            &i18n,
+                            &query,
+                            snapshot.busy,
+                            developer_diagnostics.is_enabled(),
+                            cx,
+                        )
+                    }
+                }))),
             SettingPage::new(self.i18n.translate("settings-about"))
                 .resettable(false)
                 .icon(Icon::new(IconName::Info))
@@ -744,6 +769,8 @@ impl Render for StewardSettings {
 fn render_plugin_preferences(
     port: PluginManagementPort,
     snapshot: &PluginManagementSnapshot,
+    i18n: &Localization,
+    locale: &str,
 ) -> Vec<SettingGroup> {
     snapshot
         .catalog
@@ -758,10 +785,8 @@ fn render_plugin_preferences(
                 .fields
                 .iter()
                 .map(|field| {
-                    let description = field
-                        .description
-                        .clone()
-                        .unwrap_or_else(|| field.key.clone());
+                    let title = preference_title(&plugin_id, field, locale, i18n);
+                    let description = preference_description(&plugin_id, field, locale, i18n);
                     let field_item = match field.kind {
                         PluginPreferenceKind::Boolean => {
                             let read_port = port.clone();
@@ -776,11 +801,16 @@ fn render_plugin_preferences(
                             let write_key = field.key.clone();
                             let dirty_key = field.key.clone();
                             let reset_key = field.key.clone();
-                            let title = SharedString::from(field.title.clone());
+                            let title = SharedString::from(title.clone());
                             let switch_id = SharedString::from(format!(
                                 "plugin-preference-switch-{}-{}",
                                 plugin_id, field.key
                             ));
+                            let default = field
+                                .default
+                                .as_ref()
+                                .and_then(serde_json::Value::as_bool)
+                                .unwrap_or(false);
                             SettingItem::new(
                                 title.clone(),
                                 settings_switch(
@@ -803,13 +833,14 @@ fn render_plugin_preferences(
                                         );
                                     },
                                     move |_| {
-                                        dirty_port
+                                        let enabled = dirty_port
                                             .snapshot()
                                             .preferences
                                             .get(&dirty_plugin)
                                             .and_then(|values| values.get(&dirty_key))
                                             .and_then(serde_json::Value::as_bool)
-                                            .unwrap_or(false)
+                                            .unwrap_or(default);
+                                        enabled != default
                                     },
                                     move |_| {
                                         let enabled = reset_port
@@ -818,12 +849,12 @@ fn render_plugin_preferences(
                                             .get(&reset_plugin)
                                             .and_then(|values| values.get(&reset_key))
                                             .and_then(serde_json::Value::as_bool)
-                                            .unwrap_or(false);
-                                        if enabled {
+                                            .unwrap_or(default);
+                                        if enabled != default {
                                             reset_port.set_preference(
                                                 reset_plugin.clone(),
                                                 reset_key.clone(),
-                                                serde_json::json!(false),
+                                                serde_json::json!(default),
                                             );
                                         }
                                     },
@@ -837,7 +868,9 @@ fn render_plugin_preferences(
                                 .map(|option| {
                                     (
                                         SharedString::from(option.value.clone()),
-                                        SharedString::from(option.label.clone()),
+                                        SharedString::from(preference_option_label(
+                                            &plugin_id, field, option, locale, i18n,
+                                        )),
                                     )
                                 })
                                 .collect::<Vec<_>>();
@@ -857,7 +890,7 @@ fn render_plugin_preferences(
                                 .unwrap_or_default()
                                 .to_owned();
                             SettingItem::new(
-                                field.title.clone(),
+                                title,
                                 SettingField::dropdown(
                                     options,
                                     move |_| {
@@ -898,7 +931,7 @@ fn render_plugin_preferences(
                                 .unwrap_or_default()
                                 .to_owned();
                             SettingItem::new(
-                                field.title.clone(),
+                                title,
                                 SettingField::input(
                                     move |_| {
                                         SharedString::from(
@@ -923,14 +956,120 @@ fn render_plugin_preferences(
                             )
                         }
                     };
-                    field_item.description(description)
+                    match description {
+                        Some(description) => field_item.description(description),
+                        None => field_item,
+                    }
                 })
                 .collect::<Vec<_>>();
             SettingGroup::new()
-                .title(plugin.manifest.name.clone())
+                .title(replace_placeholder(
+                    i18n.translate("settings-plugin-preferences-title"),
+                    "plugin",
+                    &plugin.manifest.name,
+                ))
+                .description(i18n.translate("settings-plugin-preferences-description"))
                 .items(items)
         })
         .collect()
+}
+
+fn preference_title(
+    plugin_id: &str,
+    field: &PluginPreferenceField,
+    locale: &str,
+    i18n: &Localization,
+) -> String {
+    if let Some(title) = field
+        .localization_for(locale)
+        .and_then(|localization| localization.title.as_ref())
+    {
+        return title.clone();
+    }
+    builtin_preference_title_key(plugin_id, &field.key)
+        .map(|key| i18n.translate(key))
+        .unwrap_or_else(|| field.title.clone())
+}
+
+fn preference_description(
+    plugin_id: &str,
+    field: &PluginPreferenceField,
+    locale: &str,
+    i18n: &Localization,
+) -> Option<String> {
+    if let Some(description) = field
+        .localization_for(locale)
+        .and_then(|localization| localization.description.as_ref())
+    {
+        return Some(description.clone());
+    }
+    builtin_preference_description_key(plugin_id, &field.key)
+        .map(|key| i18n.translate(key))
+        .or_else(|| field.description.clone())
+}
+
+fn preference_option_label(
+    plugin_id: &str,
+    field: &PluginPreferenceField,
+    option: &PluginPreferenceOption,
+    locale: &str,
+    i18n: &Localization,
+) -> String {
+    if let Some(label) = field
+        .localization_for(locale)
+        .and_then(|localization| localization.options.get(&option.value))
+    {
+        return label.clone();
+    }
+    builtin_preference_option_key(plugin_id, &field.key, &option.value)
+        .map(|key| i18n.translate(key))
+        .unwrap_or_else(|| option.label.clone())
+}
+
+fn builtin_preference_title_key(plugin_id: &str, field_key: &str) -> Option<&'static str> {
+    match (plugin_id, field_key) {
+        ("it.aspirin.calendar", "weekStartsOn") => {
+            Some("plugin-preference-calendar-week-start-title")
+        }
+        ("it.aspirin.calendar", "showWeekNumbers") => {
+            Some("plugin-preference-calendar-week-numbers-title")
+        }
+        ("it.aspirin.git-repos", "scanDepth") => {
+            Some("plugin-preference-git-repos-scan-depth-title")
+        }
+        _ => None,
+    }
+}
+
+fn builtin_preference_description_key(plugin_id: &str, field_key: &str) -> Option<&'static str> {
+    match (plugin_id, field_key) {
+        ("it.aspirin.calendar", "weekStartsOn") => {
+            Some("plugin-preference-calendar-week-start-description")
+        }
+        ("it.aspirin.calendar", "showWeekNumbers") => {
+            Some("plugin-preference-calendar-week-numbers-description")
+        }
+        ("it.aspirin.git-repos", "scanDepth") => {
+            Some("plugin-preference-git-repos-scan-depth-description")
+        }
+        _ => None,
+    }
+}
+
+fn builtin_preference_option_key(
+    plugin_id: &str,
+    field_key: &str,
+    option_value: &str,
+) -> Option<&'static str> {
+    match (plugin_id, field_key, option_value) {
+        ("it.aspirin.calendar", "weekStartsOn", "monday") => {
+            Some("plugin-preference-calendar-week-start-monday")
+        }
+        ("it.aspirin.calendar", "weekStartsOn", "sunday") => {
+            Some("plugin-preference-calendar-week-start-sunday")
+        }
+        _ => None,
+    }
 }
 
 fn render_plugin_icon(icon: Option<&str>, cx: &App) -> AnyElement {
@@ -1118,23 +1257,20 @@ fn render_plugins(
             ),
     );
     let refresh_port = port.clone();
-    let install_zip_port = port.clone();
-    let install_directory_port = port.clone();
-    let install_zip_title = i18n.translate("settings-plugin-install-package");
-    let install_directory_title = install_zip_title.clone();
-    content = content.child(
-        h_flex()
-            .w_full()
-            .flex_wrap()
-            .gap_2()
-            .child(
-                Button::new("plugin-marketplace-refresh")
-                    .label(i18n.translate("settings-plugin-sync-marketplace"))
-                    .primary()
-                    .compact()
-                    .disabled(busy)
-                    .on_click(move |_, _, _| refresh_port.sync_marketplace()),
-            )
+    let mut actions = h_flex().w_full().flex_wrap().gap_2().child(
+        Button::new("plugin-marketplace-refresh")
+            .label(i18n.translate("settings-plugin-sync-marketplace"))
+            .primary()
+            .compact()
+            .disabled(busy)
+            .on_click(move |_, _, _| refresh_port.sync_marketplace()),
+    );
+    if developer_mode {
+        let install_zip_port = port.clone();
+        let install_directory_port = port.clone();
+        let install_zip_title = i18n.translate("settings-plugin-install-package");
+        let install_directory_title = install_zip_title.clone();
+        actions = actions
             .child(
                 Button::new("plugin-install-zip")
                     .label(i18n.translate("settings-plugin-install-zip"))
@@ -1166,8 +1302,36 @@ fn render_plugins(
                             install_directory_title.clone(),
                         );
                     }),
-            ),
-    );
+            );
+    }
+    content = content.child(actions);
+
+    if let Some(status) = snapshot.marketplace_refresh {
+        let message_id =
+            match status {
+                MarketplaceRefreshStatus::Updated => "settings-plugin-marketplace-updated",
+                MarketplaceRefreshStatus::UpToDate => "settings-plugin-marketplace-current",
+                MarketplaceRefreshStatus::Unavailable => {
+                    if snapshot.catalog.marketplace.entries.iter().any(|entry| {
+                        entry.source == steward_plugin_store::MarketplaceSource::Remote
+                    }) {
+                        "settings-plugin-marketplace-offline-saved"
+                    } else {
+                        "settings-plugin-marketplace-offline"
+                    }
+                }
+            };
+        content = content.child(
+            div()
+                .text_size(px(12.0))
+                .text_color(if status == MarketplaceRefreshStatus::Updated {
+                    cx.theme().primary
+                } else {
+                    cx.theme().muted_foreground
+                })
+                .child(i18n.translate(message_id)),
+        );
+    }
 
     if let Some(message) = &snapshot.message {
         content = content.child(
@@ -1226,7 +1390,7 @@ fn render_plugins(
                 .child(i18n.translate("settings-plugin-no-search-results")),
         );
     }
-    let mut installed_cards = div().w_full().grid().grid_cols(2).gap_3();
+    let mut installed_cards = v_flex().w_full().gap_2();
     for plugin in matching_plugins {
         let plugin_id = plugin.manifest.id.clone();
         let publisher_key_id = plugin
@@ -1234,6 +1398,11 @@ fn render_plugins(
             .as_ref()
             .and_then(|inspection| inspection.publisher_key_id.as_deref());
         let marketplace_entry = latest_marketplace_entry(&snapshot, &plugin_id);
+        let description = marketplace_entry
+            .map(|entry| entry.description.trim())
+            .filter(|description| !description.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| i18n.translate("settings-plugin-no-description"));
         let author = plugin_author(
             &snapshot,
             &plugin_id,
@@ -1396,6 +1565,14 @@ fn render_plugins(
                                         i18n.translate("settings-plugin-author"),
                                         author
                                     )),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .truncate()
+                                    .text_size(px(11.0))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(description),
                             ),
                     ),
             )
@@ -1461,14 +1638,6 @@ fn render_plugins(
     }
 
     content = content.child(installed_cards);
-    content = content.child(render_marketplace(
-        port.clone(),
-        &snapshot,
-        &i18n,
-        &query,
-        busy,
-        cx,
-    ));
 
     if developer_mode {
         content = content.child(render_developer_diagnostics(
@@ -1505,6 +1674,7 @@ fn render_marketplace(
     i18n: &Localization,
     query: &str,
     busy: bool,
+    developer_mode: bool,
     cx: &mut App,
 ) -> AnyElement {
     let installed = snapshot
@@ -1547,7 +1717,7 @@ fn render_marketplace(
             .into_any_element();
     }
 
-    let mut cards = div().w_full().grid().grid_cols(2).gap_3();
+    let mut cards = v_flex().w_full().gap_2();
     for entry in matching {
         let install_port = port.clone();
         let install_request = MarketplaceRequest::from(&entry);
@@ -1622,7 +1792,11 @@ fn render_marketplace(
                                     .truncate()
                                     .text_size(px(11.0))
                                     .text_color(cx.theme().muted_foreground)
-                                    .child(format!("{author} · {source_label}")),
+                                    .child(if developer_mode {
+                                        format!("{author} · {source_label}")
+                                    } else {
+                                        author
+                                    }),
                             ),
                     ),
             )
@@ -1632,7 +1806,7 @@ fn render_marketplace(
                     .text_color(cx.theme().foreground)
                     .child(description),
             );
-        if !entry.categories.is_empty() {
+        if developer_mode && !entry.categories.is_empty() {
             card = card.child(
                 div()
                     .text_size(px(11.0))
@@ -1640,51 +1814,55 @@ fn render_marketplace(
                     .child(entry.categories.join(" · ")),
             );
         }
-        let publisher = entry
-            .publisher_id
-            .as_deref()
-            .or_else(|| {
-                (!entry.publisher_key_id.is_empty()).then_some(entry.publisher_key_id.as_str())
-            })
-            .map(compact_identifier)
-            .unwrap_or_else(|| i18n.translate("settings-plugin-unknown-publisher"));
-        card = card.child(
-            div()
-                .text_size(px(10.0))
-                .text_color(cx.theme().muted_foreground)
-                .child(format!(
-                    "{}: {publisher}",
-                    i18n.translate("settings-plugin-publisher")
-                )),
-        );
-        if !entry.artifact_sha256.is_empty() {
+        if developer_mode {
+            let publisher = entry
+                .publisher_id
+                .as_deref()
+                .or_else(|| {
+                    (!entry.publisher_key_id.is_empty()).then_some(entry.publisher_key_id.as_str())
+                })
+                .map(compact_identifier)
+                .unwrap_or_else(|| i18n.translate("settings-plugin-unknown-publisher"));
             card = card.child(
                 div()
                     .text_size(px(10.0))
                     .text_color(cx.theme().muted_foreground)
                     .child(format!(
-                        "{}: {}",
-                        i18n.translate("settings-plugin-package-hash"),
-                        compact_identifier(&entry.artifact_sha256)
+                        "{}: {publisher}",
+                        i18n.translate("settings-plugin-publisher")
                     )),
             );
+            if !entry.artifact_sha256.is_empty() {
+                card = card.child(
+                    div()
+                        .text_size(px(10.0))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!(
+                            "{}: {}",
+                            i18n.translate("settings-plugin-package-hash"),
+                            compact_identifier(&entry.artifact_sha256)
+                        )),
+                );
+            }
         }
         let compatible = marketplace_entry_is_compatible(&entry);
-        if let Some(version) = entry.min_host_version.as_deref() {
-            card = card.child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(if compatible {
-                        cx.theme().muted_foreground
-                    } else {
-                        cx.theme().danger
-                    })
-                    .child(
-                        i18n.translate("settings-plugin-requires-host")
-                            .replace("{$version}", version)
-                            .replace("{ $version }", version),
-                    ),
-            );
+        if !compatible || developer_mode {
+            if let Some(version) = entry.min_host_version.as_deref() {
+                card = card.child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(if compatible {
+                            cx.theme().muted_foreground
+                        } else {
+                            cx.theme().danger
+                        })
+                        .child(
+                            i18n.translate("settings-plugin-requires-host")
+                                .replace("{$version}", version)
+                                .replace("{ $version }", version),
+                        ),
+                );
+            }
         }
         card = card.child(render_marketplace_access(&entry.capabilities, i18n, cx));
         if let Some(channel) = channel_label {
@@ -3006,6 +3184,41 @@ mod tests {
             "6d1eab8616ff0aea"
         ));
         assert!(!marketplace_publisher_matches(None, "6d1eab8616ff0aea"));
+    }
+
+    #[test]
+    fn released_official_preferences_have_hosted_translations() {
+        let field: PluginPreferenceField = serde_json::from_value(serde_json::json!({
+            "key": "weekStartsOn",
+            "title": "Week starts on",
+            "description": "Choose whether calendar weeks begin on Monday or Sunday.",
+            "type": "select",
+            "options": [
+                { "value": "monday", "label": "Monday" },
+                { "value": "sunday", "label": "Sunday" }
+            ]
+        }))
+        .unwrap();
+        let i18n = Localization::new_with_language(Some("zh")).unwrap();
+
+        assert_eq!(
+            preference_title("it.aspirin.calendar", &field, "zh", &i18n),
+            "每周起始日"
+        );
+        assert_eq!(
+            preference_description("it.aspirin.calendar", &field, "zh", &i18n).as_deref(),
+            Some("选择每周从星期一还是星期日开始。")
+        );
+        assert_eq!(
+            preference_option_label(
+                "it.aspirin.calendar",
+                &field,
+                &field.options[0],
+                "zh",
+                &i18n
+            ),
+            "星期一"
+        );
     }
 
     #[test]

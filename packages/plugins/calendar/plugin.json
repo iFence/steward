@@ -18,14 +18,72 @@
         "options": [
           { "value": "monday", "label": "Monday" },
           { "value": "sunday", "label": "Sunday" }
-        ]
+        ],
+        "localizations": {
+          "zh": {
+            "title": "每周起始日",
+            "description": "选择每周从星期一还是星期日开始。",
+            "options": { "monday": "星期一", "sunday": "星期日" }
+          },
+          "de": {
+            "title": "Erster Wochentag",
+            "description": "Lege fest, ob Wochen am Montag oder Sonntag beginnen.",
+            "options": { "monday": "Montag", "sunday": "Sonntag" }
+          },
+          "fr": {
+            "title": "Premier jour de la semaine",
+            "description": "Choisissez si les semaines commencent le lundi ou le dimanche.",
+            "options": { "monday": "Lundi", "sunday": "Dimanche" }
+          },
+          "ja": {
+            "title": "週の開始曜日",
+            "description": "週を月曜日から始めるか日曜日から始めるかを選択します。",
+            "options": { "monday": "月曜日", "sunday": "日曜日" }
+          },
+          "ko": {
+            "title": "한 주의 시작 요일",
+            "description": "한 주를 월요일이나 일요일 중 어느 요일부터 시작할지 선택합니다.",
+            "options": { "monday": "월요일", "sunday": "일요일" }
+          },
+          "ru": {
+            "title": "Первый день недели",
+            "description": "Выберите, начинается ли неделя в понедельник или воскресенье.",
+            "options": { "monday": "Понедельник", "sunday": "Воскресенье" }
+          }
+        }
       },
       {
         "key": "showWeekNumbers",
         "title": "Show week numbers",
         "description": "Display ISO week numbers in the left column.",
         "type": "boolean",
-        "default": true
+        "default": true,
+        "localizations": {
+          "zh": {
+            "title": "显示周数",
+            "description": "在日历左侧显示 ISO 周数。"
+          },
+          "de": {
+            "title": "Wochennummern anzeigen",
+            "description": "ISO-Wochennummern in der linken Kalenderspalte anzeigen."
+          },
+          "fr": {
+            "title": "Afficher les numéros de semaine",
+            "description": "Afficher les numéros de semaine ISO dans la colonne de gauche du calendrier."
+          },
+          "ja": {
+            "title": "週番号を表示",
+            "description": "カレンダーの左列に ISO 週番号を表示します。"
+          },
+          "ko": {
+            "title": "주 번호 표시",
+            "description": "달력 왼쪽 열에 ISO 주 번호를 표시합니다."
+          },
+          "ru": {
+            "title": "Показывать номера недель",
+            "description": "Показывать номера недель ISO в левом столбце календаря."
+          }
+        }
       }
     ]
   },

@@ -58,6 +58,14 @@ pub(crate) struct PluginManagementSnapshot {
     pub(crate) capability_audit: BTreeMap<String, Vec<PluginCapabilityAuditSnapshot>>,
     pub(crate) message: Option<String>,
     pub(crate) error: Option<String>,
+    pub(crate) marketplace_refresh: Option<MarketplaceRefreshStatus>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MarketplaceRefreshStatus {
+    Updated,
+    UpToDate,
+    Unavailable,
 }
 
 impl Default for PluginManagementSnapshot {
@@ -76,6 +84,7 @@ impl Default for PluginManagementSnapshot {
             capability_audit: BTreeMap::new(),
             message: None,
             error: None,
+            marketplace_refresh: None,
         }
     }
 }
@@ -132,13 +141,35 @@ impl PluginManagementPort {
             &revision,
             None,
             None,
+            None,
         );
         std::thread::spawn(move || {
             let storage = Storage::open_at(store.data_dir()).ok();
             while let Ok(command) = rx.recv() {
                 set_busy(&state, &revision, true, None, None);
                 let outcome = match command {
-                    Command::SyncMarketplace => sync_marketplaces(&store).map(Some),
+                    Command::SyncMarketplace => {
+                        let status = match sync_marketplaces(&store) {
+                            Ok(status) => status,
+                            Err(error) => {
+                                tracing::warn!(
+                                    error = %format!("{error:#}"),
+                                    "plugin marketplace refresh failed"
+                                );
+                                MarketplaceRefreshStatus::Unavailable
+                            }
+                        };
+                        publish_snapshot(
+                            &store,
+                            storage.as_ref(),
+                            &state,
+                            &revision,
+                            None,
+                            None,
+                            Some(status),
+                        );
+                        continue;
+                    }
                     Command::Install(request) => store
                         .install_from_marketplace_request(&request)
                         .map(|operation| Some(operation_message(operation))),
@@ -196,7 +227,15 @@ impl PluginManagementPort {
                     Ok(message) => (message, None),
                     Err(error) => (None, Some(format!("{error:#}"))),
                 };
-                publish_snapshot(&store, storage.as_ref(), &state, &revision, message, error);
+                publish_snapshot(
+                    &store,
+                    storage.as_ref(),
+                    &state,
+                    &revision,
+                    message,
+                    error,
+                    None,
+                );
             }
         });
         port
@@ -390,6 +429,7 @@ impl PluginManagementPort {
                         .insert(key, value);
                 }
                 current.error = Some(error);
+                current.marketplace_refresh = None;
             }
             self.revision.fetch_add(1, Ordering::Release);
             return;
@@ -401,6 +441,7 @@ impl PluginManagementPort {
                 .or_default()
                 .insert(key.clone(), value.clone());
             current.error = None;
+            current.marketplace_refresh = None;
         }
         self.revision.fetch_add(1, Ordering::Release);
         self.send(Command::SetPreference {
@@ -445,8 +486,12 @@ impl PluginManagementPort {
                 Ok(()) => {
                     current.message = Some(format!("Queued static reload for {plugin_id}."));
                     current.error = None;
+                    current.marketplace_refresh = None;
                 }
-                Err(error) => current.error = Some(format!("{error:#}")),
+                Err(error) => {
+                    current.error = Some(format!("{error:#}"));
+                    current.marketplace_refresh = None;
+                }
             }
         }
         self.revision.fetch_add(1, Ordering::Release);
@@ -456,6 +501,7 @@ impl PluginManagementPort {
         if let Ok(mut current) = self.state.write() {
             current.error = Some(error);
             current.message = None;
+            current.marketplace_refresh = None;
         }
         self.revision.fetch_add(1, Ordering::Release);
     }
@@ -474,6 +520,7 @@ fn publish_snapshot(
     revision: &Arc<AtomicU64>,
     message: Option<String>,
     error: Option<String>,
+    marketplace_refresh: Option<MarketplaceRefreshStatus>,
 ) {
     let catalog = store.catalog();
     let publishers = publisher_snapshots(store);
@@ -496,6 +543,7 @@ fn publish_snapshot(
             capability_audit,
             message,
             error,
+            marketplace_refresh,
         };
     }
     revision.fetch_add(1, Ordering::Release);
@@ -943,22 +991,16 @@ fn remove_plugin(store: &PluginStore, plugin_id: &str) -> Result<Option<String>>
     Ok(Some(operation_message(operation)))
 }
 
-fn sync_marketplaces(store: &PluginStore) -> Result<String> {
-    let local = store.sync_marketplace().context("sync local marketplace")?;
+fn sync_marketplaces(store: &PluginStore) -> Result<MarketplaceRefreshStatus> {
+    store.sync_marketplace().context("sync local marketplace")?;
     let remote = store
         .sync_remote_marketplace()
         .context("sync remote marketplace")?;
-    let cache_status = if remote.not_modified {
-        "remote catalog unchanged"
-    } else if remote.fetched {
-        "remote catalog updated"
+    Ok(if remote.fetched {
+        MarketplaceRefreshStatus::Updated
     } else {
-        "cached remote catalog"
-    };
-    Ok(format!(
-        "Scanned {} local archive(s); marketplace has {} entries ({cache_status}).",
-        local.packages_scanned, remote.entries
-    ))
+        MarketplaceRefreshStatus::UpToDate
+    })
 }
 
 fn set_busy(
@@ -972,6 +1014,7 @@ fn set_busy(
         current.busy = busy;
         current.message = message;
         current.error = error;
+        current.marketplace_refresh = None;
     }
     revision.fetch_add(1, Ordering::Release);
 }

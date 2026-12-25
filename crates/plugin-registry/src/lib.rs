@@ -14,8 +14,8 @@ use rusqlite::{Connection, OpenFlags};
 
 pub use manifest::{
     ManifestError, PluginCommand, PluginManifest, PluginPreferenceField, PluginPreferenceKind,
-    PluginPreferenceOption, PluginPreferences, PreferenceMigration, Trigger, TriggerType,
-    MANIFEST_FILE, PACKAGE_FILE, SCHEMA_VERSION,
+    PluginPreferenceOption, PluginPreferences, PreferenceFieldLocalization, PreferenceMigration,
+    Trigger, TriggerType, MANIFEST_FILE, PACKAGE_FILE, SCHEMA_VERSION,
 };
 
 const DB_FILE: &str = "plugins.db";

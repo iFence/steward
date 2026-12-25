@@ -10,6 +10,19 @@ Conventions:
 
 ## Unreleased
 
+- **Localized plugin settings**: Plugin preference titles, descriptions, and
+  select options can now provide per-language text in `plugin.json`; official
+  Calendar and Git Repositories preferences also work on packages already
+  installed. The Plugins page now uses a single-column Raycast-style layout,
+  places each plugin's settings before marketplace discovery, and keeps
+  publisher keys, package hashes, source labels, and raw categories under
+  developer mode.
+- **Friendlier plugin marketplace**: Refreshing now shows a localized
+  up-to-date, updated, or offline message instead of internal archive counts
+  and raw network errors. A failed refresh keeps the last saved catalog without
+  a red technical alert. Normal Settings relies on online marketplace cards for
+  installation; **Install ZIP...** and **Install Folder...** remain available
+  in developer mode.
 - **Remote catalog CDN failover**: Steward now loads the plugin catalog from
   the Cloudflare-backed `steward.hiaspirin.cc` endpoint first and falls back to
   GitHub Pages when that source is unavailable or stale. Custom ordered mirrors

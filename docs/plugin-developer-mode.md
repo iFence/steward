@@ -98,7 +98,8 @@ that behavior.
 
 ## Settings Installation
 
-Settings > Plugins provides:
+Normal Settings > Plugins uses the hosted marketplace cards for installation.
+Developer mode additionally exposes:
 
 - **Install ZIP...** for a normal two-file plugin archive;
 - **Install Folder...** for a directory containing exactly `plugin.json` and
