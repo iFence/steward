@@ -182,7 +182,8 @@ $env:STEWARD_NSH_RELEASE_CERT = "<path-or-secret>"
 
 请在仓库 Secrets 中配置 `STEWARD_NSH_RELEASE_KEY` 和
 `STEWARD_NSH_RELEASE_CERT`，值分别为签名私钥与证书的文件内容。配置
-`STEWARD_PLUGIN_CATALOG_TOKEN` 后，官方插件发布会通知目录仓库更新。
+`STEWARD_PLUGIN_CATALOG_TOKEN` 后可在官方插件发布时立即通知目录仓库；该令牌
+是可选配置，因为目录仓库也会每 15 分钟轮询一次官方插件 Release。
 
 ```powershell
 git tag v0.4.0

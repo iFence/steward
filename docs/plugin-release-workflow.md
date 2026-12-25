@@ -128,8 +128,10 @@ release capability ceiling, or user consent.
 - `STEWARD_NSH_RELEASE_KEY` and `STEWARD_NSH_RELEASE_CERT`: NSH signing material
   used by official plugin releases.
 - `STEWARD_PLUGIN_CATALOG_TOKEN`: a fine-grained token that can dispatch to the
-  catalog repository. Without it, plugin publication still succeeds with a
-  workflow notice and the catalog must discover releases independently.
+  catalog repository immediately. It is optional because the catalog workflow
+  polls official Releases every 15 minutes; without the token plugin
+  publication succeeds with a workflow notice and ingestion completes on the
+  next scheduled run.
 
 The catalog repository owns a separate Ed25519 signing secret, conventionally
 `STEWARD_PLUGIN_CATALOG_SIGNING_KEY`. It materializes that key only in its
@@ -140,10 +142,11 @@ artifacts.
 Private signing material is materialized only in the runner temporary
 directory and is never committed or printed.
 
-## Remaining platform work
+## Current production state
 
 This repository owns the app, plugin, and SDK release boundaries, pins the
 production catalog key, verifies signed catalogs, and provides an explicit
 official-plugin auto-update switch with startup, manual, and six-hour refresh
-checks. Production-wide completion still depends on deploying the external
-catalog ingestion workflow.
+checks. The external catalog workflow ingests official Releases, validates them
+again, updates stable/preview registries, signs the exact Pages catalog bytes,
+and deploys `catalog.json.sig` beside `catalog.json`.

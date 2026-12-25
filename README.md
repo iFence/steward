@@ -180,8 +180,9 @@ handoff are documented in
 
 Configure `STEWARD_NSH_RELEASE_KEY` and `STEWARD_NSH_RELEASE_CERT` as repository
 secrets containing the signing key and certificate file contents. Configure
-`STEWARD_PLUGIN_CATALOG_TOKEN` to dispatch official plugin releases to the
-catalog repository.
+`STEWARD_PLUGIN_CATALOG_TOKEN` for immediate catalog dispatch. The token is
+optional because the catalog repository also polls official Releases every 15
+minutes.
 
 ```powershell
 git tag v0.4.0
