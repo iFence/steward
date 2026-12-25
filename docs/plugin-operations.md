@@ -418,8 +418,9 @@ justify newly added sensitive declarations in the public release notes.
 
 `scripts/check-plugin-policies.ps1 -PublicAdmission` writes reports under
 `target/plugins/admission` and computes deltas between consecutive builds of
-each plugin. The release workflow uploads those reports beside the signed
-archives.
+each plugin. The plugin release workflow uploads the current report beside its
+immutable release assets; the catalog pipeline performs the cross-release
+capability-delta review against the last admitted version.
 
 ## Support And Incidents
 

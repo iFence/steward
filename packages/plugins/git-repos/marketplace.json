@@ -1,0 +1,7 @@
+{
+  "description": "Discover, filter, inspect, and open local Git repositories from approved folders.",
+  "categories": ["developer", "files"],
+  "publisherId": "steward-team",
+  "homepage": "https://github.com/iFence/steward",
+  "license": "MIT"
+}

@@ -165,6 +165,17 @@ shows installed packages, signature/trust state, publisher key ID, package
 hash, policy-review count, local marketplace entries, and update/rollback
 actions.
 
+An opt-in setting can automatically update official `it.aspirin.*` plugins
+after startup, manual refresh, or the six-hour resident refresh. The worker
+only selects compatible remote stable releases with the same publisher key and
+defers any release that adds capability declarations. Updates never create or
+widen capability grants; the normal first-use consent path still applies.
+
+Official plugins are versioned and released separately from the app and the
+Extension SDK. See
+[plugin-release-workflow.md](plugin-release-workflow.md) for the tag contract,
+immutable release assets, catalog handoff, and channel rules.
+
 ## Remote Static Marketplace
 
 The client can consume a CI-generated, versioned `catalog.json` without a
@@ -198,6 +209,8 @@ steward-plugin --marketplace-url https://plugins.example/catalog.json `
 Remote refresh:
 
 - limits the catalog to 4 MiB and rejects unknown schema versions;
+- fetches and verifies the signed catalog sidecar before parsing when
+  `assets/plugins/catalog-trust-roots.json` is non-empty;
 - sends `If-None-Match` and `If-Modified-Since` when a previous cache exists;
 - tries each configured source in order and keeps the last valid catalog when
   every source fails;
@@ -208,6 +221,13 @@ Remote refresh:
   signature, trust, manifest/package identity, policy, and capabilities;
 - preserves separately indexed local marketplace packages when either source
   is refreshed.
+
+Catalog metadata signing uses a separate Ed25519 key from plugin packages and
+NSH root keys. The signature sidecar follows
+`contracts/plugin-marketplace-catalog-signature-v1.schema.json` and signs the
+exact catalog bytes with the domain prefix
+`steward-plugin-catalog-v1\0`. Rotation can publish several signed key IDs while
+both old and new public keys remain pinned.
 
 `marketplace list`, `install`, and `update` operate over the merged local and
 remote entries. A remote entry is identified by `source: "remote"` in
@@ -252,8 +272,9 @@ workflow.
 
 Rust tests cover inspection, publisher identity, update history, rollback,
 marketplace indexing, revocation, unsafe archive rejection, and scaffolding.
-The release workflow runs `scripts/check-plugin-policies.ps1 -PublicAdmission`
-against every production-signed plugin archive after `nsh verify`.
+The plugin release workflow runs
+`scripts/check-plugin-policies.ps1 -PublicAdmission` against the
+production-signed archive being published after `nsh verify`.
 
 Current release policy review categories include:
 

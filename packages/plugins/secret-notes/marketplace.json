@@ -1,0 +1,7 @@
+{
+  "description": "Store short private notes in DPAPI-protected plugin secrets.",
+  "categories": ["security", "productivity"],
+  "publisherId": "steward-team",
+  "homepage": "https://github.com/iFence/steward",
+  "license": "MIT"
+}

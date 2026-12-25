@@ -1,0 +1,7 @@
+{
+  "description": "Browse and open files from folders explicitly approved by the user.",
+  "categories": ["files"],
+  "publisherId": "steward-team",
+  "homepage": "https://github.com/iFence/steward",
+  "license": "MIT"
+}

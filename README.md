@@ -164,18 +164,31 @@ top-level plugin directory under `%APPDATA%\Steward\plugins`.
 
 ## Releases
 
-Pushing a version tag such as `v0.4.0` starts the Windows build-and-release
-workflow. The tag must match `[workspace.package].version` in `Cargo.toml`, and
-`Changelog.md` must contain a matching `## vX.Y.Z` section. The workflow builds
-the MSI, signs and packages the official plugins, generates SHA-256 checksums,
-and publishes the files on the GitHub Release.
+The app, official plugins, and Extension SDK have independent release trains:
+
+- `vX.Y.Z` publishes only the Steward MSI and its checksum. The tag must match
+  `[workspace.package].version`, and both changelogs must contain the matching
+  version.
+- `<plugin>-vX.Y.Z` tests, signs, verifies, and publishes one official plugin.
+  A SemVer prerelease publishes to `preview`; a stable version publishes to
+  `stable`.
+- `host-api-vX.Y.Z` publishes the versioned Extension SDK.
+
+The complete workflow, immutable artifact contract, and external catalog
+handoff are documented in
+[docs/plugin-release-workflow.md](docs/plugin-release-workflow.md).
 
 Configure `STEWARD_NSH_RELEASE_KEY` and `STEWARD_NSH_RELEASE_CERT` as repository
-secrets containing the signing key and certificate file contents:
+secrets containing the signing key and certificate file contents. Configure
+`STEWARD_PLUGIN_CATALOG_TOKEN` to dispatch official plugin releases to the
+catalog repository.
 
 ```powershell
 git tag v0.4.0
 git push origin v0.4.0
+
+git tag calendar-v0.4.0
+git push origin calendar-v0.4.0
 ```
 
 ## Documentation

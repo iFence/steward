@@ -10,6 +10,15 @@ Conventions:
 
 ## Unreleased
 
+- **Independent plugin updates**: Official plugins can now be released and
+  updated without waiting for a Steward app release. Settings > Plugins includes
+  an opt-in switch for compatible stable official plugins; updates adding new
+  permissions are left for manual review, and permissions are never granted
+  automatically. Catalog refreshes run at startup, on demand, and every six
+  hours while Steward is resident.
+- **Signed marketplace catalogs**: Steward can now pin one or more Ed25519
+  catalog keys, verify the `catalog.json.sig` sidecar, and reject tampered or
+  unsigned cached catalog entries whenever trust roots are configured.
 - **Localized plugin settings**: Plugin preference titles, descriptions, and
   select options can now provide per-language text in `plugin.json`; official
   Calendar and Git Repositories preferences also work on packages already

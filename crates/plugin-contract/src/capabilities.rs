@@ -82,6 +82,15 @@ pub fn is_legacy_official_plugin_id(plugin_id: &str) -> bool {
     LEGACY_OFFICIAL_PLUGIN_IDS.contains(&plugin_id)
 }
 
+/// Whether a plugin belongs to Steward's first-party `it.aspirin` namespace.
+///
+/// Publisher identity and package signatures still have to match before an
+/// installed plugin can be updated; this namespace only identifies eligible
+/// first-party update policy.
+pub fn is_official_plugin_id(plugin_id: &str) -> bool {
+    plugin_id.starts_with("it.aspirin.")
+}
+
 /// Produces stable descriptions from the serialized NSH `capabilities` object.
 pub fn describe_declared_capabilities(value: &Value) -> Vec<CapabilityDescriptor> {
     let mut descriptors = BTreeSet::new();
@@ -494,5 +503,13 @@ mod tests {
         assert_eq!(descriptors[0].permission, LEGACY_HOST_ACCESS);
         assert!(is_legacy_official_plugin_id("it.aspirin.calendar"));
         assert!(!is_legacy_official_plugin_id("com.example.test"));
+    }
+
+    #[test]
+    fn official_namespace_is_separate_from_legacy_compatibility() {
+        assert!(is_official_plugin_id("it.aspirin.calendar"));
+        assert!(is_official_plugin_id("it.aspirin.future-plugin"));
+        assert!(!is_official_plugin_id("it.aspirin"));
+        assert!(!is_official_plugin_id("com.example.it.aspirin.calendar"));
     }
 }

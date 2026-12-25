@@ -426,14 +426,22 @@ Completed files:
 - `crates/plugin-host/src/lib.rs`
 - `assets/nsh/trust-roots.json`
 - `scripts/package-plugins.ps1`
+- `scripts/plugin-release.mjs`
+- `scripts/sign-catalog.mjs`
 - `scripts/package-msi.ps1`
 - `crates/app/wix/main.wxs`
 - `package.json`
 - `.github/workflows/ci.yml`
 - `.github/workflows/release.yml`
+- `.github/workflows/release-plugins.yml`
+- `.github/workflows/release-sdk.yml`
 - `docs/benchmarks.md`
+- `docs/plugin-release-workflow.md`
+- `assets/plugins/catalog-trust-roots.json`
+- `contracts/plugin-marketplace-catalog-signature-v1.schema.json`
 - `docs/windows-acceptance.md`
 - `docs/tinycast-parity-plan.md`
+- `crates/plugin-store/src/catalog_signature.rs`
 - `crates/app/src/launcher_model.rs`
 - `crates/app/src/hotkey_registry.rs`
 - `crates/app/src/settings_registry.rs`
@@ -455,6 +463,16 @@ Completed files:
 Completed acceptance:
 
 - Plugin zips contain exactly `plugin.json` and `plugin.nshpkg`.
+- App, official plugin, and Extension SDK releases use independent tags and
+  workflows. App releases contain only the MSI and cannot overwrite plugin or
+  SDK release assets.
+- Official plugin releases produce a catalog-compatible entry and dispatch the
+  external catalog workflow only after all immutable assets are published.
+- Remote catalogs are verified as exact signed bytes when production or test
+  Ed25519 trust roots are configured; package signatures remain an independent
+  trust check.
+- Official plugin auto-update is opt-in, stable-only, publisher-matched, and
+  defers updates that add capability declarations for manual review.
 - Package verification succeeds with a development root.
 - The MSI definition no longer installs or stops `steward-plugin-runtime.exe`.
 - CI runs Rust checks, TypeScript checks, NSH plugin tests, and builds.

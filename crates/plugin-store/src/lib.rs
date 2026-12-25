@@ -6,6 +6,7 @@
 
 mod admission;
 mod archive;
+mod catalog_signature;
 mod developer;
 mod doctor;
 mod marketplace;
@@ -67,6 +68,8 @@ pub const DEFAULT_REMOTE_MARKETPLACE_URL: &str =
     "https://steward.hiaspirin.cc/data/plugins/catalog.json";
 pub const FALLBACK_REMOTE_MARKETPLACE_URL: &str =
     "https://ifence.github.io/awesome-steward-plugins/catalog.json";
+const PRODUCTION_CATALOG_TRUST_ROOTS: &str =
+    include_str!("../../../assets/plugins/catalog-trust-roots.json");
 
 #[derive(Debug, Clone)]
 pub struct PluginStoreConfig {
@@ -75,6 +78,7 @@ pub struct PluginStoreConfig {
     pub trust_roots: Vec<String>,
     pub developer_mode: bool,
     pub remote_marketplace_urls: Vec<String>,
+    pub catalog_trust_roots: Vec<String>,
 }
 
 impl PluginStoreConfig {
@@ -89,6 +93,8 @@ impl PluginStoreConfig {
             trust_roots,
             developer_mode: false,
             remote_marketplace_urls: remote_marketplace_urls_from_env(),
+            catalog_trust_roots: serde_json::from_str(PRODUCTION_CATALOG_TRUST_ROOTS)
+                .expect("assets/plugins/catalog-trust-roots.json must be a JSON string array"),
         }
     }
 
@@ -104,6 +110,11 @@ impl PluginStoreConfig {
 
     pub fn with_remote_marketplace_urls(mut self, urls: Vec<String>) -> Self {
         self.remote_marketplace_urls = normalize_remote_marketplace_urls(urls);
+        self
+    }
+
+    pub fn with_catalog_trust_roots(mut self, roots: Vec<String>) -> Self {
+        self.catalog_trust_roots = roots;
         self
     }
 }
@@ -260,6 +271,10 @@ impl PluginStore {
         &self.config.remote_marketplace_urls
     }
 
+    pub fn catalog_trust_roots(&self) -> &[String] {
+        &self.config.catalog_trust_roots
+    }
+
     pub fn inspect(&self, path: &Path) -> Result<PackageInspection> {
         let prepared = archive::prepare_source(path)?;
         self.inspect_prepared(&prepared)
@@ -344,6 +359,7 @@ impl PluginStore {
     }
 
     pub fn marketplace(&self) -> Result<MarketplaceIndex> {
+        remote_marketplace::validate_cached_catalog(self)?;
         marketplace::read_index(&self.marketplace_dir)
     }
 

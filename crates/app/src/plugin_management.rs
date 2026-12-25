@@ -1,29 +1,35 @@
 //! Background bridge between the settings surface and the local plugin store.
 
-use std::collections::BTreeMap;
+use std::cmp::Ordering as CmpOrdering;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, RwLock,
 };
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 use semver::{Version, VersionReq};
 use serde_json::Value;
 use steward_plugin_contract::capabilities::{
-    CALENDAR_HOLIDAYS, CLIPBOARD_HISTORY, CLIPBOARD_WRITE, EXEC_CANCEL, EXEC_RUN, FEEDBACK_CONFIRM,
-    FEEDBACK_PROGRESS, FEEDBACK_TOAST, FS_CANCEL_WALK, FS_GRANTS, FS_PICK, FS_READ, FS_READ_TEXT,
-    FS_WALK, FS_WRITE, FS_WRITE_TEXT, NET_FETCH, PREFERENCES_ALL, PREFERENCES_GET, SECRETS_DELETE,
-    SECRETS_GET, SECRETS_LIST, SECRETS_SET, STORAGE_GET, STORAGE_SET, SYSTEM_APPLICATIONS,
-    SYSTEM_OPEN_PATH, SYSTEM_OPEN_URL, SYSTEM_OPEN_WITH, SYSTEM_REVEAL_PATH, WINDOW_CLOSE,
+    is_official_plugin_id, CALENDAR_HOLIDAYS, CLIPBOARD_HISTORY, CLIPBOARD_WRITE, EXEC_CANCEL,
+    EXEC_RUN, FEEDBACK_CONFIRM, FEEDBACK_PROGRESS, FEEDBACK_TOAST, FS_CANCEL_WALK, FS_GRANTS,
+    FS_PICK, FS_READ, FS_READ_TEXT, FS_WALK, FS_WRITE, FS_WRITE_TEXT, NET_FETCH, PREFERENCES_ALL,
+    PREFERENCES_GET, SECRETS_DELETE, SECRETS_GET, SECRETS_LIST, SECRETS_SET, STORAGE_GET,
+    STORAGE_SET, SYSTEM_APPLICATIONS, SYSTEM_OPEN_PATH, SYSTEM_OPEN_URL, SYSTEM_OPEN_WITH,
+    SYSTEM_REVEAL_PATH, WINDOW_CLOSE,
 };
 use steward_plugin_contract::CapabilityDescriptor;
 use steward_plugin_store::{
-    request_development_reload, DevelopmentReloadRequest, MarketplaceIndex, MarketplaceRequest,
-    PluginCatalog, PluginOperationKind, PluginStore,
+    request_development_reload, DevelopmentReloadRequest, MarketplaceChannel, MarketplaceEntry,
+    MarketplaceIndex, MarketplaceRequest, MarketplaceSource, PluginCatalog, PluginOperationKind,
+    PluginStore,
 };
 use steward_storage::{NewCapabilityGrant, Storage};
+
+const OFFICIAL_PLUGIN_AUTO_UPDATE_SETTING: &str = "plugin_official_auto_update";
+const MARKETPLACE_REFRESH_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
 #[derive(Debug, Clone)]
 pub(crate) struct PluginCapabilitySnapshot {
@@ -59,6 +65,7 @@ pub(crate) struct PluginManagementSnapshot {
     pub(crate) message: Option<String>,
     pub(crate) error: Option<String>,
     pub(crate) marketplace_refresh: Option<MarketplaceRefreshStatus>,
+    pub(crate) official_plugin_auto_update: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +92,7 @@ impl Default for PluginManagementSnapshot {
             message: None,
             error: None,
             marketplace_refresh: None,
+            official_plugin_auto_update: false,
         }
     }
 }
@@ -145,18 +153,35 @@ impl PluginManagementPort {
         );
         std::thread::spawn(move || {
             let storage = Storage::open_at(store.data_dir()).ok();
-            while let Ok(command) = rx.recv() {
+            loop {
+                let command = match rx.recv_timeout(MARKETPLACE_REFRESH_INTERVAL) {
+                    Ok(command) => command,
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => Command::SyncMarketplace,
+                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                };
                 set_busy(&state, &revision, true, None, None);
                 let outcome = match command {
                     Command::SyncMarketplace => {
-                        let status = match sync_marketplaces(&store) {
-                            Ok(status) => status,
+                        let (status, message, error) = match sync_marketplaces(&store) {
+                            Ok(status) => {
+                                if official_plugin_auto_update_enabled(storage.as_ref()) {
+                                    let report = auto_update_official_plugins(&store);
+                                    (
+                                        status,
+                                        report.message(),
+                                        (!report.failures.is_empty())
+                                            .then(|| report.failures.join("; ")),
+                                    )
+                                } else {
+                                    (status, None, None)
+                                }
+                            }
                             Err(error) => {
                                 tracing::warn!(
                                     error = %format!("{error:#}"),
                                     "plugin marketplace refresh failed"
                                 );
-                                MarketplaceRefreshStatus::Unavailable
+                                (MarketplaceRefreshStatus::Unavailable, None, None)
                             }
                         };
                         publish_snapshot(
@@ -164,8 +189,8 @@ impl PluginManagementPort {
                             storage.as_ref(),
                             &state,
                             &revision,
-                            None,
-                            None,
+                            message,
+                            error,
                             Some(status),
                         );
                         continue;
@@ -222,6 +247,10 @@ impl PluginManagementPort {
                         .and_then(|storage| {
                             set_preference(&store, storage, &plugin_id, &key, &value)
                         }),
+                    Command::SetOfficialPluginAutoUpdate(enabled) => storage
+                        .as_ref()
+                        .context("plugin settings storage is unavailable")
+                        .and_then(|storage| set_official_plugin_auto_update(storage, enabled)),
                 };
                 let (message, error) = match outcome {
                     Ok(message) => (message, None),
@@ -254,6 +283,10 @@ impl PluginManagementPort {
 
     pub(crate) fn sync_marketplace(&self) {
         self.send(Command::SyncMarketplace);
+    }
+
+    pub(crate) fn set_official_plugin_auto_update(&self, enabled: bool) {
+        self.send(Command::SetOfficialPluginAutoUpdate(enabled));
     }
 
     pub(crate) fn install(&self, request: MarketplaceRequest) {
@@ -533,6 +566,7 @@ fn publish_snapshot(
     let capability_audit = storage
         .map(|storage| capability_audit_snapshots(&catalog, storage))
         .unwrap_or_default();
+    let official_plugin_auto_update = official_plugin_auto_update_enabled(storage);
     if let Ok(mut current) = state.write() {
         *current = PluginManagementSnapshot {
             busy: false,
@@ -544,6 +578,7 @@ fn publish_snapshot(
             message,
             error,
             marketplace_refresh,
+            official_plugin_auto_update,
         };
     }
     revision.fetch_add(1, Ordering::Release);
@@ -590,6 +625,7 @@ enum Command {
         key: String,
         value: Value,
     },
+    SetOfficialPluginAutoUpdate(bool),
 }
 
 fn install_from_link(
@@ -1003,6 +1039,167 @@ fn sync_marketplaces(store: &PluginStore) -> Result<MarketplaceRefreshStatus> {
     })
 }
 
+fn official_plugin_auto_update_enabled(storage: Option<&Storage>) -> bool {
+    storage
+        .and_then(|storage| storage.get_setting(OFFICIAL_PLUGIN_AUTO_UPDATE_SETTING))
+        .as_deref()
+        == Some("true")
+}
+
+fn set_official_plugin_auto_update(storage: &Storage, enabled: bool) -> Result<Option<String>> {
+    storage.set_setting(
+        OFFICIAL_PLUGIN_AUTO_UPDATE_SETTING,
+        if enabled { "true" } else { "false" },
+    )?;
+    Ok(Some(if enabled {
+        "Enabled automatic updates for compatible official plugins.".into()
+    } else {
+        "Disabled automatic updates for official plugins.".into()
+    }))
+}
+
+#[derive(Default)]
+struct OfficialUpdateReport {
+    updated: Vec<String>,
+    deferred: Vec<String>,
+    failures: Vec<String>,
+}
+
+impl OfficialUpdateReport {
+    fn message(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if !self.updated.is_empty() {
+            parts.push(format!(
+                "Updated official plugins: {}.",
+                self.updated.join(", ")
+            ));
+        }
+        if !self.deferred.is_empty() {
+            parts.push(format!(
+                "Deferred updates that add capabilities: {}.",
+                self.deferred.join(", ")
+            ));
+        }
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
+}
+
+fn auto_update_official_plugins(store: &PluginStore) -> OfficialUpdateReport {
+    let catalog = store.catalog();
+    let mut report = OfficialUpdateReport::default();
+    for plugin in &catalog.installed {
+        if !is_official_plugin_id(&plugin.manifest.id) {
+            continue;
+        }
+        let Some(inspection) = plugin.inspection.as_ref() else {
+            continue;
+        };
+        let Some(entry) = latest_automatic_update_candidate(
+            &plugin.manifest.id,
+            &plugin.manifest.version,
+            inspection.build,
+            inspection.publisher_key_id.as_deref(),
+            &catalog.marketplace.entries,
+        ) else {
+            continue;
+        };
+        let label = format!("{} {}", entry.name, entry.version);
+        if adds_declared_capability(&inspection.declared_capabilities, &entry.capabilities) {
+            report.deferred.push(label);
+            continue;
+        }
+        match store.update_from_marketplace_request(&MarketplaceRequest::from(entry)) {
+            Ok(_) => report.updated.push(label),
+            Err(error) => report.failures.push(format!("{label}: {error:#}")),
+        }
+    }
+    report
+}
+
+fn latest_automatic_update_candidate<'a>(
+    plugin_id: &str,
+    installed_version: &str,
+    installed_build: u64,
+    installed_publisher: Option<&str>,
+    entries: &'a [MarketplaceEntry],
+) -> Option<&'a MarketplaceEntry> {
+    entries
+        .iter()
+        .filter(|entry| {
+            entry.id == plugin_id
+                && entry.source == MarketplaceSource::Remote
+                && entry.catalog_channel() == MarketplaceChannel::Stable
+                && !entry.revoked
+                && marketplace_entry_is_compatible(entry)
+                && marketplace_entry_is_newer(entry, installed_version, installed_build)
+                && marketplace_publisher_matches(installed_publisher, &entry.publisher_key_id)
+        })
+        .max_by(|left, right| {
+            compare_marketplace_versions(&left.version, &right.version)
+                .then_with(|| left.build.cmp(&right.build))
+        })
+}
+
+fn marketplace_entry_is_compatible(entry: &MarketplaceEntry) -> bool {
+    let Some(required) = entry.min_host_version.as_deref() else {
+        return true;
+    };
+    let Ok(required) = Version::parse(required) else {
+        return false;
+    };
+    let Ok(current) = Version::parse(steward_plugin_contract::HOST_API_VERSION) else {
+        return false;
+    };
+    required <= current
+}
+
+fn marketplace_entry_is_newer(
+    entry: &MarketplaceEntry,
+    installed_version: &str,
+    installed_build: u64,
+) -> bool {
+    let ordering = compare_marketplace_versions(&entry.version, installed_version);
+    ordering.is_gt() || (ordering.is_eq() && entry.build > installed_build)
+}
+
+fn marketplace_publisher_matches(
+    installed_publisher: Option<&str>,
+    candidate_publisher: &str,
+) -> bool {
+    installed_publisher
+        .is_some_and(|publisher| !publisher.is_empty() && publisher == candidate_publisher)
+}
+
+fn compare_marketplace_versions(left: &str, right: &str) -> CmpOrdering {
+    match (Version::parse(left), Version::parse(right)) {
+        (Ok(left), Ok(right)) => left.cmp(&right),
+        _ => left.cmp(right),
+    }
+}
+
+fn adds_declared_capability(
+    installed: &[CapabilityDescriptor],
+    candidate: &[CapabilityDescriptor],
+) -> bool {
+    let installed = installed
+        .iter()
+        .map(|capability| {
+            (
+                capability.permission.as_str(),
+                capability.scope.as_str(),
+                capability.sensitive,
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    candidate.iter().any(|capability| {
+        !installed.contains(&(
+            capability.permission.as_str(),
+            capability.scope.as_str(),
+            capability.sensitive,
+        ))
+    })
+}
+
 fn set_busy(
     state: &Arc<RwLock<PluginManagementSnapshot>>,
     revision: &Arc<AtomicU64>,
@@ -1106,6 +1303,131 @@ mod tests {
             marketplace_errors: Vec::new(),
             revocations: None,
         }
+    }
+
+    fn remote_entry(
+        version: &str,
+        build: u64,
+        channel: &str,
+        publisher_key_id: &str,
+        capabilities: Vec<CapabilityDescriptor>,
+    ) -> MarketplaceEntry {
+        MarketplaceEntry {
+            id: "it.aspirin.calendar".into(),
+            name: "Calendar".into(),
+            author: Some("Steward Team".into()),
+            version: version.into(),
+            build,
+            icon: None,
+            command_count: 1,
+            description: String::new(),
+            categories: Vec::new(),
+            min_host_version: Some(steward_plugin_contract::HOST_API_VERSION.into()),
+            source: MarketplaceSource::Remote,
+            download_url: Some(format!("https://plugins.example.test/{version}.zip")),
+            source_url: None,
+            homepage: None,
+            changelog_url: None,
+            license: None,
+            artifact_size: 1,
+            capabilities,
+            published_at: Some("2026-12-25T00:00:00Z".into()),
+            channel: Some(channel.into()),
+            revoked: false,
+            revoked_reason: None,
+            artifact: format!("remote/calendar/{version}.zip"),
+            artifact_sha256: "a".repeat(64),
+            package_sha256: "b".repeat(64),
+            publisher_key_id: publisher_key_id.into(),
+            publisher_id: Some("steward".into()),
+            review_required: false,
+            admission_policy_version: None,
+            admission: None,
+        }
+    }
+
+    #[test]
+    fn official_auto_update_uses_only_compatible_matching_stable_entries() {
+        let storage = CapabilityDescriptor::new("steward.storage.get", "host=steward");
+        let mut incompatible =
+            remote_entry("7.0.0", 7, "stable", "official-key", vec![storage.clone()]);
+        incompatible.min_host_version = Some("99.0.0".into());
+        let mut revoked = remote_entry("6.0.0", 6, "stable", "official-key", vec![storage.clone()]);
+        revoked.revoked = true;
+        let entries = vec![
+            remote_entry("1.2.0", 2, "stable", "official-key", vec![storage.clone()]),
+            remote_entry(
+                "1.3.0",
+                3,
+                "stable",
+                "official-key",
+                vec![
+                    storage.clone(),
+                    CapabilityDescriptor::new("steward.clipboard.write", "host=steward"),
+                ],
+            ),
+            remote_entry("9.0.0", 9, "stable", "other-key", vec![storage.clone()]),
+            remote_entry("8.0.0", 8, "preview", "official-key", vec![storage.clone()]),
+            incompatible,
+            revoked,
+        ];
+        let candidate = latest_automatic_update_candidate(
+            "it.aspirin.calendar",
+            "1.1.0",
+            1,
+            Some("official-key"),
+            &entries,
+        )
+        .unwrap();
+        assert_eq!(candidate.version, "1.3.0");
+        assert!(adds_declared_capability(
+            std::slice::from_ref(&storage),
+            &candidate.capabilities
+        ));
+
+        let without_new_capability = entries
+            .iter()
+            .find(|entry| entry.version == "1.2.0")
+            .unwrap();
+        assert!(!adds_declared_capability(
+            std::slice::from_ref(&storage),
+            &without_new_capability.capabilities
+        ));
+        assert!(latest_automatic_update_candidate(
+            "it.aspirin.calendar",
+            "1.3.0",
+            3,
+            Some("official-key"),
+            &entries,
+        )
+        .is_none());
+        assert!(latest_automatic_update_candidate(
+            "it.aspirin.calendar",
+            "1.1.0",
+            1,
+            Some("different-key"),
+            &entries,
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn official_auto_update_setting_is_persisted() {
+        let dir = std::env::temp_dir().join(format!(
+            "steward-plugin-auto-update-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let storage = Storage::open_at(&dir).unwrap();
+        assert!(!official_plugin_auto_update_enabled(Some(&storage)));
+        set_official_plugin_auto_update(&storage, true).unwrap();
+        assert!(official_plugin_auto_update_enabled(Some(&storage)));
+        set_official_plugin_auto_update(&storage, false).unwrap();
+        assert!(!official_plugin_auto_update_enabled(Some(&storage)));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

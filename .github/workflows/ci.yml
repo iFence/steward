@@ -61,6 +61,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: plugin contract
         run: pnpm contract:check
+      - name: plugin release metadata
+        run: pnpm test:release
       - name: build contract harness SDK
         run: pnpm --filter @steward/extension-api build
       - name: plugin contract fixtures

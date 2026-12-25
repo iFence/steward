@@ -1,0 +1,226 @@
+name: Release Plugin
+
+on:
+  push:
+    tags: ["*-v*"]
+
+concurrency:
+  group: plugin-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish official plugin
+    # host-api-v* tags belong to the Extension SDK release workflow.
+    if: ${{ !startsWith(github.ref_name, 'host-api-v') }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The release notes generator compares the new tag with previous tags
+          # for the same plugin.
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@1.100.0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: nsh-cli
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install pinned NSH CLI
+        run: cargo install --locked nsh-cli --version 0.10.1
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Resolve the tagged plugin
+        id: release
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -notmatch '^(?<plugin>[a-z0-9][a-z0-9-]*)-v(?<version>.+)$') {
+              throw "plugin tags must use <plugin>-v<semver>; received '$tag'"
+          }
+          $plugin = $Matches.plugin
+          $version = $Matches.version
+          $pluginDir = Join-Path "packages\plugins" $plugin
+          $manifestPath = Join-Path $pluginDir "plugin.json"
+          $packagePath = Join-Path $pluginDir "package.json"
+          if (-not (Test-Path -LiteralPath $manifestPath) -or
+              -not (Test-Path -LiteralPath $packagePath)) {
+              throw "'$plugin' is not an official plugin under packages/plugins"
+          }
+          $manifest = Get-Content -Raw -Encoding UTF8 -LiteralPath $manifestPath |
+              ConvertFrom-Json
+          $package = Get-Content -Raw -Encoding UTF8 -LiteralPath $packagePath |
+              ConvertFrom-Json
+          if ([string]$manifest.version -ne $version -or
+              [string]$package.version -ne $version) {
+              throw "tag version '$version' must match plugin.json and package.json"
+          }
+          $filter = [string]$package.name
+          $title = [string]$manifest.name
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "plugin=$plugin"
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "version=$version"
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "filter=$filter"
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "title=$title"
+
+      - name: Check the plugin host API contract
+        run: pnpm contract:check
+
+      - name: Build the Extension SDK used by the plugin
+        run: pnpm --filter @steward/extension-api build
+
+      - name: Typecheck the tagged plugin
+        run: pnpm --filter "${{ steps.release.outputs.filter }}" typecheck
+
+      - name: Test the tagged plugin
+        run: pnpm --filter "${{ steps.release.outputs.filter }}" test
+
+      # GitHub secrets contain file contents, while the NSH CLI takes paths.
+      # Materialize both secrets outside the checkout and keep them out of logs.
+      - name: Prepare NSH signing files
+        shell: pwsh
+        env:
+          NSH_RELEASE_KEY_CONTENT: ${{ secrets.STEWARD_NSH_RELEASE_KEY }}
+          NSH_RELEASE_CERT_CONTENT: ${{ secrets.STEWARD_NSH_RELEASE_CERT }}
+        run: |
+          function Materialize-NshSecret {
+              param(
+                  [string]$Value,
+                  [string]$Name,
+                  [string]$Destination
+              )
+
+              if ([string]::IsNullOrWhiteSpace($Value)) {
+                  throw "$Name is not configured in repository secrets"
+              }
+              [System.IO.File]::WriteAllText(
+                  $Destination,
+                  $Value.Trim() + [Environment]::NewLine,
+                  [System.Text.UTF8Encoding]::new($false)
+              )
+          }
+
+          Materialize-NshSecret `
+              $env:NSH_RELEASE_KEY_CONTENT `
+              "STEWARD_NSH_RELEASE_KEY" `
+              (Join-Path $env:RUNNER_TEMP "steward-nsh-release.secret")
+          Materialize-NshSecret `
+              $env:NSH_RELEASE_CERT_CONTENT `
+              "STEWARD_NSH_RELEASE_CERT" `
+              (Join-Path $env:RUNNER_TEMP "steward-nsh-release.cert")
+
+      - name: Package and sign the tagged plugin
+        shell: pwsh
+        env:
+          STEWARD_NSH_RELEASE_KEY: ${{ runner.temp }}\steward-nsh-release.secret
+          STEWARD_NSH_RELEASE_CERT: ${{ runner.temp }}\steward-nsh-release.cert
+          PLUGIN_NAME: ${{ steps.release.outputs.plugin }}
+        run: ./scripts/package-plugins.ps1 -Plugin $env:PLUGIN_NAME -ForceSign
+
+      - name: Verify with the production trust root
+        shell: pwsh
+        run: ./scripts/verify-release-plugins.ps1
+
+      - name: Apply public marketplace admission
+        shell: pwsh
+        run: ./scripts/check-plugin-policies.ps1 -PublicAdmission
+
+      - name: Build immutable release metadata
+        shell: pwsh
+        env:
+          PLUGIN_NAME: ${{ steps.release.outputs.plugin }}
+          PLUGIN_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          $archiveName = "steward-plugin-$env:PLUGIN_NAME-$env:PLUGIN_VERSION.zip"
+          $archive = Join-Path "target\plugins" $archiveName
+          $admission = Join-Path "target\plugins\admission" (
+              [System.IO.Path]::ChangeExtension($archiveName, ".json")
+          )
+          node scripts/plugin-release.mjs `
+              --plugin $env:PLUGIN_NAME `
+              --tag $env:GITHUB_REF_NAME `
+              --repository $env:GITHUB_REPOSITORY `
+              --archive $archive `
+              --admission $admission `
+              --output-dir target/plugin-release
+
+      - name: Publish the immutable GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLUGIN_NAME: ${{ steps.release.outputs.plugin }}
+          PLUGIN_VERSION: ${{ steps.release.outputs.version }}
+          PLUGIN_TITLE: ${{ steps.release.outputs.title }}
+        run: |
+          export PATH="/usr/bin:$PATH"
+          tag="$GITHUB_REF_NAME"
+          archive="target/plugins/steward-plugin-${PLUGIN_NAME}-${PLUGIN_VERSION}.zip"
+          admission="target/plugins/admission/steward-plugin-${PLUGIN_NAME}-${PLUGIN_VERSION}.json"
+          checksums="target/plugin-release/SHA256SUMS-${PLUGIN_NAME}.txt"
+
+          if gh release view "$tag" --json isDraft --jq .isDraft >/tmp/release-draft 2>/dev/null; then
+            if [ "$(cat /tmp/release-draft)" != "true" ]; then
+              echo "Release $tag is already published; leaving its immutable assets unchanged."
+              exit 0
+            fi
+          else
+            gh release create "$tag" \
+              --draft \
+              --title "${PLUGIN_TITLE} v${PLUGIN_VERSION}" \
+              --notes-file target/plugin-release/release-notes.md
+          fi
+
+          gh release upload "$tag" \
+            "$archive" \
+            "$admission" \
+            target/plugin-release/catalog-entry.json \
+            "$checksums" \
+            --clobber
+          gh release edit "$tag" \
+            --title "${PLUGIN_TITLE} v${PLUGIN_VERSION}" \
+            --notes-file target/plugin-release/release-notes.md \
+            --draft=false \
+            --latest=false
+
+      - name: Dispatch the official plugin catalog update
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.STEWARD_PLUGIN_CATALOG_TOKEN }}
+          PLUGIN_NAME: ${{ steps.release.outputs.plugin }}
+          PLUGIN_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          export PATH="/usr/bin:$PATH"
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::STEWARD_PLUGIN_CATALOG_TOKEN is not configured; catalog repository must discover the published release independently."
+            exit 0
+          fi
+          jq -n \
+            --arg plugin "$PLUGIN_NAME" \
+            --arg tag "$GITHUB_REF_NAME" \
+            --arg version "$PLUGIN_VERSION" \
+            --arg repository "$GITHUB_REPOSITORY" \
+            '{
+              event_type: "official-plugin-release",
+              client_payload: {
+                plugin: $plugin,
+                tag: $tag,
+                version: $version,
+                repository: $repository
+              }
+            }' | gh api repos/iFence/awesome-steward-plugins/dispatches --input -

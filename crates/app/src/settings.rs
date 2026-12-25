@@ -44,7 +44,7 @@ use crate::{
     services::{AppServices, WindowCommand},
     updates::{localized_release_notes, UpdateState},
 };
-use steward_plugin_contract::CapabilityDescriptor;
+use steward_plugin_contract::{capabilities::is_official_plugin_id, CapabilityDescriptor};
 use steward_plugin_registry::{
     PluginPreferenceField, PluginPreferenceKind, PluginPreferenceOption,
 };
@@ -1143,7 +1143,7 @@ fn plugin_author(
     publisher_key_id: Option<&str>,
     i18n: &Localization,
 ) -> String {
-    if plugin_id.starts_with("it.aspirin.") {
+    if is_official_plugin_id(plugin_id) {
         return i18n.translate("settings-plugin-official");
     }
     if let Some(author) = manifest_author.filter(|author| !author.trim().is_empty()) {
@@ -1217,7 +1217,7 @@ fn render_plugins(
 ) -> impl IntoElement {
     let developer_mode = developer_diagnostics.is_enabled();
     let busy = snapshot.busy;
-    let expanded_plugin_capabilities = &settings.read(cx).expanded_plugin_capabilities;
+    let expanded_plugin_capabilities = settings.read(cx).expanded_plugin_capabilities.clone();
     let query = plugin_search.read(cx).value().trim().to_lowercase();
     let matching_plugins = snapshot
         .catalog
@@ -1305,6 +1305,39 @@ fn render_plugins(
             );
     }
     content = content.child(actions);
+
+    let auto_update_label =
+        SharedString::from(i18n.translate("settings-plugin-auto-update-official"));
+    let auto_update_description =
+        SharedString::from(i18n.translate("settings-plugin-auto-update-official-description"));
+    let auto_update_checked = snapshot.official_plugin_auto_update;
+    let auto_update_port = port.clone();
+    let auto_update_switch = Switch::new("plugin-auto-update-official")
+        .accessibility_label(auto_update_label.clone())
+        .checked(auto_update_checked)
+        .focus_ring(false)
+        .on_click(move |checked, _, _| {
+            auto_update_port.set_official_plugin_auto_update(*checked);
+        });
+    content = content.child(
+        h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(div().text_size(px(14.0)).child(auto_update_label))
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(auto_update_description),
+                    ),
+            )
+            .child(auto_update_switch),
+    );
 
     if let Some(status) = snapshot.marketplace_refresh {
         let message_id =

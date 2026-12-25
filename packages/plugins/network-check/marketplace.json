@@ -1,0 +1,7 @@
+{
+  "description": "Exercise Steward's scoped HTTPS bridge and inspect granted request results.",
+  "categories": ["developer", "network"],
+  "publisherId": "steward-team",
+  "homepage": "https://github.com/iFence/steward",
+  "license": "MIT"
+}

@@ -1,0 +1,7 @@
+{
+  "description": "Search, review, and copy recent text from Steward's clipboard history.",
+  "categories": ["productivity", "system"],
+  "publisherId": "steward-team",
+  "homepage": "https://github.com/iFence/steward",
+  "license": "MIT"
+}

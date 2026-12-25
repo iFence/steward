@@ -9,6 +9,7 @@
     "contract:generate": "node scripts/plugin-api-contract.mjs --write",
     "sdk:pack": "node scripts/sdk-pack.mjs",
     "test:contract": "pnpm --filter @steward/api-contract-harness test",
+    "test:release": "node --test scripts/plugin-release.test.mjs scripts/sign-catalog.test.mjs",
     "test:pdx1": "pnpm sdk:pack && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-pdx1-external.ps1",
     "test:pdx2": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-pdx2-development.ps1",
     "test:pdx3": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-pdx3-hardening.ps1",

@@ -1,0 +1,119 @@
+name: Release Extension SDK
+
+on:
+  push:
+    tags: ["host-api-v*"]
+
+concurrency:
+  group: sdk-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish Extension SDK
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate the SDK release tag
+        shell: bash
+        run: |
+          export PATH="/usr/bin:$PATH"
+          version="$(node -e "const fs=require('node:fs'); console.log(JSON.parse(fs.readFileSync('packages/extension-api/package.json', 'utf8')).version)")"
+          tag="host-api-v${version}"
+          if [ "$GITHUB_REF_NAME" != "$tag" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Extension SDK version $version"
+            exit 1
+          fi
+          newest="$(git tag --list 'host-api-v*' --sort=-version:refname | head -n 1)"
+          if [ "$newest" != "$tag" ]; then
+            echo "::error::refusing to publish an SDK older than $newest"
+            exit 1
+          fi
+
+      - name: Check the plugin API contract
+        run: pnpm contract:check
+
+      - name: Typecheck the Extension SDK
+        run: pnpm --filter @steward/extension-api typecheck
+
+      - name: Package the versioned Extension SDK
+        run: pnpm sdk:pack
+
+      - name: Generate SDK release notes
+        shell: bash
+        run: |
+          export PATH="/usr/bin:$PATH"
+          version="${GITHUB_REF_NAME#host-api-v}"
+          previous="$(git tag --list 'host-api-v*' --sort=-version:refname |
+            grep -v "^${GITHUB_REF_NAME}$" | head -n 1 || true)"
+          if [ -n "$previous" ]; then
+            changes="$(git log --no-merges --format='- %s (%h)' \
+              "${previous}..${GITHUB_REF_NAME}" -- \
+              packages/extension-api contracts crates/plugin-contract)"
+          else
+            changes="$(git log --no-merges --format='- %s (%h)' \
+              "${GITHUB_REF_NAME}" -- \
+              packages/extension-api contracts crates/plugin-contract)"
+          fi
+          {
+            echo "# Steward Extension API v${version}"
+            echo
+            echo "Versioned TypeScript host API for official and external Steward plugins."
+            echo
+            echo "## Changes"
+            echo
+            if [ -n "$changes" ]; then
+              printf '%s\n' "$changes"
+            else
+              echo "- Maintenance release with no source changes recorded in the SDK contract."
+            fi
+          } > sdk-release-notes.md
+
+      - name: Publish the immutable GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          export PATH="/usr/bin:$PATH"
+          tag="$GITHUB_REF_NAME"
+          version="${tag#host-api-v}"
+          if gh release view "$tag" --json isDraft --jq .isDraft >/tmp/release-draft 2>/dev/null; then
+            if [ "$(cat /tmp/release-draft)" != "true" ]; then
+              echo "Release $tag is already published; leaving its immutable assets unchanged."
+              exit 0
+            fi
+          else
+            gh release create "$tag" \
+              --draft \
+              --title "Steward Extension API v${version}" \
+              --notes-file sdk-release-notes.md
+          fi
+          gh release upload "$tag" \
+            target/sdk/*.tgz \
+            target/sdk/SHA256SUMS-sdk.txt \
+            --clobber
+          gh release edit "$tag" \
+            --title "Steward Extension API v${version}" \
+            --notes-file sdk-release-notes.md \
+            --draft=false \
+            --latest=false

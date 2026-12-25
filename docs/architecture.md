@@ -367,6 +367,14 @@ contains only the top-level plugin directory, `plugin.json`, and the verified
 `plugin.nshpkg`. `scripts/package-msi.ps1` packages the app; no plugin runtime
 or file-index helper executable is installed.
 
+The app, plugins, and Extension SDK publish independently. App tags `vX.Y.Z`
+produce only the MSI, plugin tags `<plugin>-vX.Y.Z` build and publish one
+official plugin, and `host-api-vX.Y.Z` tags publish the versioned SDK. Plugin
+releases produce a catalog entry for the external catalog control plane and
+never become the repository's `latest` Release. The complete tag and
+publication contract is in
+[plugin-release-workflow.md](plugin-release-workflow.md).
+
 ## Plugin Management
 
 The Settings > Plugins page and `steward-plugin` CLI share
@@ -393,11 +401,29 @@ is rejected without replacing the last valid cache. Marketplace requests select
 a channel and may pin an exact version and build so a listing cannot silently
 resolve to a different release.
 
+Production catalog trust roots are pinned in
+`assets/plugins/catalog-trust-roots.json`. When that list is non-empty, the
+client fetches `<catalog-url>.sig` and verifies the exact catalog bytes with an
+Ed25519 catalog key before parsing, caching, or reusing cached entries. Multiple
+pinned keys support rotation; package signatures remain a separate trust
+decision. The production catalog key ID `d2aed5b5dd913e51` is pinned in the
+committed root list and its private seed exists only in the catalog repository's
+Actions Secret.
+
 At startup Steward refreshes the remote catalog without starting plugin hosts.
 Matching stable releases that are not installed are exposed in launcher search;
 selecting one installs the exact catalog release and opens Settings for progress
 and errors. Installed plugins are handled by the normal route source and are not
 offered for another download.
+
+An explicit setting may enable automatic official-plugin updates after a
+successful catalog refresh. The plugin-management worker also refreshes the
+catalog every six hours while the app remains resident. The updater accepts
+only first-party
+`it.aspirin.*` plugins, remote stable entries, compatible host API
+requirements, and the installed publisher key. An update that adds capability
+declarations is deferred to the manual review path; installing an update never
+grants capabilities implicitly.
 
 The Windows installer registers `steward://`. A link names one plugin ID and may
 pin version, build, and channel, but cannot carry a download URL or arbitrary

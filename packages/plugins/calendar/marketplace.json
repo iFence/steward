@@ -1,0 +1,7 @@
+{
+  "description": "Holiday-aware calendar with an embedded NSH surface and adjustable week display.",
+  "categories": ["productivity"],
+  "publisherId": "steward-team",
+  "homepage": "https://github.com/iFence/steward",
+  "license": "MIT"
+}

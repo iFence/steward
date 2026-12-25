@@ -1,8 +1,8 @@
-name: Build and Release
+name: Release Steward App
 
 on:
-  # A version tag publishes a GitHub Release. A manual run only builds and
-  # uploads the artifacts, because there is no tag to attach them to.
+  # An app version tag publishes a GitHub Release. Plugins and the Extension
+  # SDK have separate workflows and tag namespaces.
   push:
     tags: ["v*"]
   workflow_dispatch:
@@ -98,139 +98,11 @@ jobs:
             target/wix/SHA256SUMS-msi.txt
           if-no-files-found: error
 
-  package-plugins:
-    name: Package plugins
-    needs: validate
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@1.100.0
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: nsh-cli
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install pinned NSH CLI
-        run: cargo install --locked nsh-cli --version 0.10.1
-
-      - name: install
-        run: pnpm install --frozen-lockfile
-
-      - name: build
-        run: pnpm build
-
-      # GitHub secrets contain file contents, while the NSH CLI takes paths.
-      # Materialize both secrets outside the checkout and keep them out of logs.
-      - name: Prepare NSH signing files
-        shell: pwsh
-        env:
-          NSH_RELEASE_KEY_CONTENT: ${{ secrets.STEWARD_NSH_RELEASE_KEY }}
-          NSH_RELEASE_CERT_CONTENT: ${{ secrets.STEWARD_NSH_RELEASE_CERT }}
-        run: |
-          function Materialize-NshSecret {
-              param(
-                  [string]$Value,
-                  [string]$Name,
-                  [string]$Destination
-              )
-
-              if ([string]::IsNullOrWhiteSpace($Value)) {
-                  throw "$Name is not configured in repository secrets"
-              }
-              [System.IO.File]::WriteAllText(
-                  $Destination,
-                  $Value.Trim() + [Environment]::NewLine,
-                  [System.Text.UTF8Encoding]::new($false)
-              )
-          }
-
-          Materialize-NshSecret `
-              $env:NSH_RELEASE_KEY_CONTENT `
-              "STEWARD_NSH_RELEASE_KEY" `
-              (Join-Path $env:RUNNER_TEMP "steward-nsh-release.secret")
-          Materialize-NshSecret `
-              $env:NSH_RELEASE_CERT_CONTENT `
-              "STEWARD_NSH_RELEASE_CERT" `
-              (Join-Path $env:RUNNER_TEMP "steward-nsh-release.cert")
-
-      - name: Package plugin zips
-        shell: pwsh
-        env:
-          STEWARD_NSH_RELEASE_KEY: ${{ runner.temp }}\steward-nsh-release.secret
-          STEWARD_NSH_RELEASE_CERT: ${{ runner.temp }}\steward-nsh-release.cert
-        run: ./scripts/package-plugins.ps1 -ForceSign
-
-      - name: Verify signed packages with the production root
-        shell: pwsh
-        run: ./scripts/verify-release-plugins.ps1
-
-      - name: Check Steward package policy
-        shell: pwsh
-        run: ./scripts/check-plugin-policies.ps1 -PublicAdmission
-
-      - name: Generate plugin checksums
-        shell: pwsh
-        run: |
-          $files = @(Get-ChildItem "target\plugins\*.zip")
-          if ($files.Count -eq 0) {
-              throw "plugin packaging produced no archives"
-          }
-          $files | ForEach-Object {
-              $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-              "$hash  $($_.Name)"
-          } | Set-Content -LiteralPath "target\plugins\SHA256SUMS-plugins.txt" -Encoding ascii
-
-      - name: Upload plugin artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: steward-plugins
-          path: |
-            target/plugins/*.zip
-            target/plugins/admission/*.json
-            target/plugins/SHA256SUMS-plugins.txt
-          if-no-files-found: error
-
-  package-sdk:
-    name: Package extension SDK
-    needs: validate
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - name: install
-        run: pnpm install --frozen-lockfile
-      - name: Package versioned SDK
-        run: pnpm sdk:pack
-      - name: Upload SDK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: steward-plugin-sdk
-          path: |
-            target/sdk/*.tgz
-            target/sdk/SHA256SUMS-sdk.txt
-          if-no-files-found: error
-
   release:
     name: Publish GitHub Release
     # Manual runs have no tag to attach assets to; they stop after the uploads.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [validate, build-msi, package-plugins, package-sdk]
+    needs: [validate, build-msi]
     # Windows-only pipeline: the publisher runs on the same platform the app
     # ships on, so no Linux runner is needed anywhere. Release-note extraction
     # is POSIX shell, run through Git Bash (`shell: bash`).
@@ -269,11 +141,11 @@ jobs:
               --title "Steward $GITHUB_REF_NAME" \
               --notes-file release-notes.md
             gh release upload "$GITHUB_REF_NAME" \
-              dist/*.msi dist/*.zip dist/*.tgz dist/SHA256SUMS-*.txt \
+              dist/*.msi dist/SHA256SUMS-msi.txt \
               --clobber
           else
             gh release create "$GITHUB_REF_NAME" \
               --title "Steward $GITHUB_REF_NAME" \
               --notes-file release-notes.md \
-              dist/*.msi dist/*.zip dist/*.tgz dist/SHA256SUMS-*.txt
+              dist/*.msi dist/SHA256SUMS-msi.txt
           fi

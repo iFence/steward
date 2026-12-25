@@ -16,6 +16,7 @@ use ureq::ResponseExt as _;
 use url::Url;
 
 use crate::archive::sha256_file;
+use crate::catalog_signature::{self, MAX_SIGNATURE_BYTES};
 use crate::{
     atomic_write, unique_suffix, unix_seconds, MarketplaceEntry, MarketplaceIndex,
     MarketplacePublisher, MarketplaceSource, PluginStore, MARKETPLACE_SCHEMA_VERSION,
@@ -26,6 +27,7 @@ const REMOTE_CATALOG_SCHEMA_VERSION: u16 = 1;
 const MAX_CATALOG_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_CATALOG_ENTRIES: usize = 4_096;
 const CATALOG_FILE: &str = "remote-catalog.json";
+const SIGNATURE_FILE: &str = "remote-catalog.json.sig";
 const CACHE_METADATA_FILE: &str = "remote-catalog.meta.json";
 const USER_AGENT: &str = concat!("Steward/", env!("CARGO_PKG_VERSION"));
 
@@ -118,6 +120,7 @@ struct CacheMetadata {
 
 struct FetchedCatalog {
     bytes: Vec<u8>,
+    signature: Option<Vec<u8>>,
     metadata: CacheMetadata,
     fetched: bool,
     not_modified: bool,
@@ -144,6 +147,13 @@ pub(crate) fn sync(store: &PluginStore) -> Result<RemoteMarketplaceSyncReport> {
 
 fn sync_from_source(store: &PluginStore, source_url: &str) -> Result<RemoteMarketplaceSyncReport> {
     let mut fetched = fetch_catalog(store, source_url)?;
+    let trust_roots = store.catalog_trust_roots();
+    if !trust_roots.is_empty() {
+        let signature = fetch_catalog_signature(source_url)?;
+        catalog_signature::verify(&fetched.bytes, &signature, trust_roots)
+            .with_context(|| format!("verify marketplace catalog from {source_url}"))?;
+        fetched.signature = Some(signature);
+    }
     let catalog: RemoteCatalog =
         serde_json::from_slice(&fetched.bytes).context("parse remote marketplace catalog")?;
     let sequence = catalog.sequence;
@@ -171,6 +181,9 @@ fn sync_from_source(store: &PluginStore, source_url: &str) -> Result<RemoteMarke
     }
     let entries = catalog.into_entries(source_url)?;
     fetched.metadata.catalog_sequence = sequence;
+    if let Some(signature) = fetched.signature.as_deref() {
+        atomic_write(&store.marketplace_dir().join(SIGNATURE_FILE), signature)?;
+    }
     if fetched.fetched || previous_sequence != sequence {
         atomic_write(&store.marketplace_dir().join(CATALOG_FILE), &fetched.bytes)?;
         atomic_write(
@@ -238,6 +251,24 @@ fn sync_from_source(store: &PluginStore, source_url: &str) -> Result<RemoteMarke
         not_modified: fetched.not_modified,
         entries: index.entries.len(),
     })
+}
+
+pub(crate) fn validate_cached_catalog(store: &PluginStore) -> Result<()> {
+    let trust_roots = store.catalog_trust_roots();
+    if trust_roots.is_empty() {
+        return Ok(());
+    }
+    let catalog_path = store.marketplace_dir().join(CATALOG_FILE);
+    if !catalog_path.exists() {
+        return Ok(());
+    }
+    let signature_path = store.marketplace_dir().join(SIGNATURE_FILE);
+    let signature = std::fs::read(&signature_path)
+        .with_context(|| format!("read cached catalog signature {}", signature_path.display()))?;
+    let catalog = std::fs::read(&catalog_path)
+        .with_context(|| format!("read cached catalog {}", catalog_path.display()))?;
+    catalog_signature::verify(&catalog, &signature, trust_roots)
+        .context("verify cached remote marketplace catalog")
 }
 
 pub(crate) fn download_entry(store: &PluginStore, entry: &MarketplaceEntry) -> Result<PathBuf> {
@@ -630,10 +661,46 @@ fn fetch_catalog(store: &PluginStore, source_url: &str) -> Result<FetchedCatalog
     };
     Ok(FetchedCatalog {
         bytes,
+        signature: None,
         metadata,
         fetched: true,
         not_modified: false,
     })
+}
+
+fn fetch_catalog_signature(source_url: &str) -> Result<Vec<u8>> {
+    let mut signature_url =
+        validate_remote_url(source_url).context("validate marketplace signature source URL")?;
+    signature_url.set_path(&format!("{}.sig", signature_url.path()));
+    signature_url.set_query(None);
+    signature_url.set_fragment(None);
+
+    let agent = http_agent();
+    let mut response = agent
+        .get(signature_url.as_str())
+        .header("Accept", "application/json")
+        .header("User-Agent", USER_AGENT)
+        .call()
+        .with_context(|| format!("request marketplace signature from {signature_url}"))?;
+    if response.status() != 200 {
+        anyhow::bail!(
+            "marketplace signature request returned HTTP {}",
+            response.status()
+        );
+    }
+    validate_remote_url(response.get_uri().to_string().as_str())
+        .context("validate redirected marketplace signature URL")?;
+    let mut bytes = Vec::new();
+    response
+        .body_mut()
+        .as_reader()
+        .take(MAX_SIGNATURE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("read marketplace signature from {signature_url}"))?;
+    if bytes.len() as u64 > MAX_SIGNATURE_BYTES {
+        anyhow::bail!("marketplace signature exceeds the {MAX_SIGNATURE_BYTES} byte limit");
+    }
+    Ok(bytes)
 }
 
 fn cached_catalog(
@@ -650,6 +717,7 @@ fn cached_catalog(
         .context("marketplace returned 304 but its cached metadata is missing or stale")?;
     Ok(FetchedCatalog {
         bytes,
+        signature: None,
         metadata,
         fetched: false,
         not_modified: true,
@@ -736,6 +804,8 @@ fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+    use ed25519_dalek::{Signer as _, SigningKey};
     use std::io::{BufRead as _, BufReader};
     use std::net::TcpListener;
 
@@ -772,6 +842,27 @@ mod tests {
         write!(stream, "\r\n").unwrap();
         stream.write_all(body).unwrap();
         stream.flush().unwrap();
+    }
+
+    fn sign_catalog(catalog: &[u8]) -> (String, Vec<u8>) {
+        let signing_key = SigningKey::from_bytes(&[21; 32]);
+        let public = signing_key.verifying_key().to_bytes();
+        let root = BASE64.encode(public);
+        let key_id = Sha256::digest(public)[..8]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let mut message = b"steward-plugin-catalog-v1\0".to_vec();
+        message.extend_from_slice(catalog);
+        let signature = signing_key.sign(&message).to_bytes();
+        let document = serde_json::json!({
+            "schemaVersion": 1,
+            "signatures": [{
+                "keyId": key_id,
+                "signature": BASE64.encode(signature),
+            }]
+        });
+        (root, serde_json::to_vec(&document).unwrap())
     }
 
     #[test]
@@ -880,6 +971,84 @@ mod tests {
         assert!(validate_sha256(&"a".repeat(64)).is_ok());
         assert!(validate_sha256(&"g".repeat(64)).is_err());
         assert!(validate_sha256("abc").is_err());
+    }
+
+    #[test]
+    fn signed_catalog_sidecar_is_required_when_trust_roots_are_configured() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let catalog = serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": 1,
+            "generatedAt": "2026-12-25T00:00:00Z",
+            "sequence": 1,
+            "channel": "stable",
+            "entries": []
+        }))
+        .unwrap();
+        let (root, signature) = sign_catalog(&catalog);
+        let server = std::thread::spawn(move || {
+            for include_signature in [true, false] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_request(&mut stream);
+                assert!(request.starts_with("GET /catalog.json "));
+                write_response(&mut stream, "200 OK", "application/json", None, &catalog);
+
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_request(&mut stream);
+                assert!(request.starts_with("GET /catalog.json.sig "));
+                if include_signature {
+                    write_response(&mut stream, "200 OK", "application/json", None, &signature);
+                } else {
+                    write_response(&mut stream, "404 Not Found", "text/plain", None, b"");
+                }
+            }
+        });
+
+        let valid_root = std::env::temp_dir().join(format!(
+            "steward-signed-marketplace-{}-{}",
+            std::process::id(),
+            crate::unique_suffix()
+        ));
+        let valid_store = PluginStore::open(
+            crate::PluginStoreConfig::new(
+                valid_root.join("data"),
+                valid_root.join("data").join("plugins"),
+                Vec::new(),
+            )
+            .with_remote_marketplace_url(Some(format!("http://{address}/catalog.json")))
+            .with_catalog_trust_roots(vec![root.clone()]),
+        )
+        .unwrap();
+        assert!(valid_store.sync_remote_marketplace().is_ok());
+        assert!(valid_store.marketplace().is_ok());
+
+        let cached_catalog = valid_store.marketplace_dir().join(CATALOG_FILE);
+        let mut cached_bytes = std::fs::read(&cached_catalog).unwrap();
+        cached_bytes.push(b' ');
+        std::fs::write(&cached_catalog, cached_bytes).unwrap();
+        assert!(valid_store.marketplace().is_err());
+
+        let invalid_root = std::env::temp_dir().join(format!(
+            "steward-unsigned-marketplace-{}-{}",
+            std::process::id(),
+            crate::unique_suffix()
+        ));
+        let invalid_store = PluginStore::open(
+            crate::PluginStoreConfig::new(
+                invalid_root.join("data"),
+                invalid_root.join("data").join("plugins"),
+                Vec::new(),
+            )
+            .with_remote_marketplace_url(Some(format!("http://{address}/catalog.json")))
+            .with_catalog_trust_roots(vec![root]),
+        )
+        .unwrap();
+        let error = invalid_store.sync_remote_marketplace().unwrap_err();
+        assert!(format!("{error:#}").contains("marketplace signature"));
+
+        server.join().unwrap();
+        std::fs::remove_dir_all(valid_root).ok();
+        std::fs::remove_dir_all(invalid_root).ok();
     }
 
     #[test]
