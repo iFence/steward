@@ -52,12 +52,13 @@ and applies exact geometry after the cross-monitor DPI transition. Startup also
 detects stale Alt/IME modifier state so the first keystroke after activation
 reaches the focused NSH input instead of the system menu.
 
-The tray, global hotkey, single-instance mutex, activation event, and autostart
-`Run` value have explicit process-lifetime ownership. Autostart repair only
-rewrites a dangling path, upgrades rewrite it to the installed executable, and
-uninstall removes it. `scripts/test-windows-support.ps1` covers these paths,
-mixed-DPI summoning, Unicode input, IME context attachment, invalid-package
-containment, and support-report generation.
+The tray, global hotkey (`Alt+Space` by default), single-instance mutex,
+activation event, and autostart `Run` value have explicit process-lifetime
+ownership. Autostart repair only rewrites a dangling path, upgrades rewrite it
+to the installed executable, and uninstall removes it.
+`scripts/test-windows-support.ps1` covers these paths, mixed-DPI summoning,
+Unicode input, IME context attachment, invalid-package containment, and
+support-report generation.
 
 Support can run the shipped executable directly:
 

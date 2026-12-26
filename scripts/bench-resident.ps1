@@ -12,7 +12,7 @@
 # The synthetic WM_HOTKEY must carry the app's *registered* summon hotkey id.
 # The app reads it from the settings table (`summon_hotkey` key in
 # %APPDATA%\Steward\steward.db) at startup, falling back to the default
-# "control+alt+Space" when nothing is persisted. The bench auto-detects it via
+# "alt+Space" when nothing is persisted. The bench auto-detects it via
 # the app's `--print-summon-hotkey` CLI, otherwise falls back to -SummonHotkey
 # (or the default). A mismatch makes the app ignore the injected message and
 # the summon measurement times out - pass -SummonHotkey to override.
@@ -20,9 +20,9 @@
 param(
     [string]$Exe = "$PSScriptRoot\..\target\release\steward-app.exe",
     # The global summon hotkey as registered by the app (persisted in the
-    # settings table, default "control+alt+Space"). Must match the app's
+    # settings table, default "alt+Space"). Must match the app's
     # current binding or the synthetic WM_HOTKEY is ignored.
-    [string]$SummonHotkey = "control+alt+Space",
+    [string]$SummonHotkey = "alt+Space",
     [int]$Samples = 20,
     [string]$DataDir = ""
 )

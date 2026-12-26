@@ -77,7 +77,7 @@ pnpm build
 cargo run -p steward-app
 ```
 
-The app starts silently in the system tray. Summon it with `Ctrl+Alt+Space`.
+The app starts silently in the system tray. Summon it with `Alt+Space`.
 Set `STEWARD_SHOW_ON_START=1` for development if the launcher should be visible
 immediately.
 

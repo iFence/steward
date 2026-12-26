@@ -75,7 +75,7 @@ pnpm build
 cargo run -p steward-app
 ```
 
-应用启动后驻留系统托盘，默认不显示窗口。使用 `Ctrl+Alt+Space` 呼出。开发时可
+应用启动后驻留系统托盘，默认不显示窗口。使用 `Alt+Space` 呼出。开发时可
 设置 `STEWARD_SHOW_ON_START=1` 让启动器立即显示。
 
 如果启动、显示缩放、自启或插件校验出现问题，可在不启动 GUI 的情况下生成

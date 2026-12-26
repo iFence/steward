@@ -15,6 +15,7 @@ use steward_storage::Storage;
 use steward_ui_components::palette;
 use tokio::sync::oneshot;
 
+use crate::config::DEFAULT_SUMMON_HOTKEY;
 use crate::developer_diagnostics::DeveloperDiagnosticsPort;
 use crate::i18n::UiStrings;
 pub(crate) use crate::launcher_model::RowAction;
@@ -225,7 +226,7 @@ impl AppServices {
             .settings
             .read()
             .map(|settings| settings.summon_hotkey.clone())
-            .unwrap_or_else(|_| "control+alt+Space".into())
+            .unwrap_or_else(|_| DEFAULT_SUMMON_HOTKEY.into())
     }
 
     pub fn settings_hotkey(&self) -> String {
@@ -759,7 +760,7 @@ mod tests {
                 ui_strings(),
                 "#863bff".into(),
                 false,
-                "control+alt+Space".into(),
+                DEFAULT_SUMMON_HOTKEY.into(),
                 "control+Comma".into(),
                 false,
             ),

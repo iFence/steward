@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use crate::config::{
-    CHECK_UPDATES_SETTING, LANGUAGE_SETTING, SETTINGS_HOTKEY_SETTING, SUMMON_HOTKEY_SETTING,
-    THEME_COLOR_SETTING,
+    CHECK_UPDATES_SETTING, DEFAULT_SUMMON_HOTKEY, LANGUAGE_SETTING, SETTINGS_HOTKEY_SETTING,
+    SUMMON_HOTKEY_SETTING, THEME_COLOR_SETTING,
 };
 use crate::launcher_model::FeatureId;
 
@@ -64,7 +64,7 @@ impl SettingsRegistry {
             SettingsDefinition {
                 key: SUMMON_HOTKEY_SETTING,
                 feature: FeatureId::StewardSettings,
-                default_value: "control+alt+Space",
+                default_value: DEFAULT_SUMMON_HOTKEY,
                 backup_allowed: true,
                 requires_permission: false,
                 page: SettingsPage::General,

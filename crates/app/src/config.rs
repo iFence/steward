@@ -47,8 +47,10 @@ pub const DEFAULT_ACCENT: u32 = steward_ui_components::palette::ACCENT;
 pub const THEME_COLOR_SETTING: &str = "theme_color";
 /// Storage key for the persisted language code (e.g. `zh`, `en`).
 pub const LANGUAGE_SETTING: &str = "language";
+/// Default global shortcut for summoning Steward.
+pub const DEFAULT_SUMMON_HOTKEY: &str = "alt+Space";
 /// Storage key for the persisted summon hotkey (a `HotKey::into_string()`
-/// string, e.g. `control+alt+Space`).
+/// string, e.g. `alt+Space`).
 pub const SUMMON_HOTKEY_SETTING: &str = "summon_hotkey";
 /// Storage key for the launcher-scoped settings shortcut.
 pub const SETTINGS_HOTKEY_SETTING: &str = "settings_hotkey";

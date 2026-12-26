@@ -15,6 +15,8 @@ Conventions:
   indicators, page-level headings, independent setting cards, WinUI switches
   and inputs, and visual accent-color swatches. Existing shortcuts, updates,
   plugins, and plugin preferences remain in place.
+- **Default shortcut**: `Alt+Space` now summons Steward by default, replacing
+  `Ctrl+Alt+Space`. Existing saved custom shortcuts remain unchanged.
 - **Marketplace signature recovery**: If an older or interrupted refresh leaves
   the cached remote catalog without its signature, Steward now hides the
   unverified remote entries instead of exposing a raw file-system error. The
@@ -22,8 +24,9 @@ Conventions:
   while installed plugins remain available. Marketplace errors shown to users
   no longer direct them to check their network for local cache problems.
 - **Tabbed plugin browser**: The Plugins page now has **All**, **Installed**,
-  and **Not installed** tabs. Marketplace refresh is a compact icon button next
-  to the search field, and installed plugin cards no longer expose rollback.
+  and **Not installed** tabs to the right of the search field. The separate
+  marketplace refresh button was removed, and installed plugin cards no longer
+  expose rollback.
 - **Launcher input performance**: Steward now keeps the status bar pinned when
   there are only a few results, avoids redundant scrolling and telemetry
   allocation on repeated key presses, and builds GPUI's Windows accessibility

@@ -201,7 +201,7 @@ settings-launch-at-startup-description = Start Steward automatically when you si
 settings-accent-color = Accent Color
 settings-accent-color-description = Choose the accent used for selected controls and highlights.
 settings-summon-steward = Summon Steward
-settings-hotkey-invalid = Enter a valid key binding, for example CONTROL+ALT+SPACE.
+settings-hotkey-invalid = Enter a valid key binding, for example ALT+SPACE.
 plugin-launch-failed = Unable to open plugin
 
 launcher-navigate = Navigate

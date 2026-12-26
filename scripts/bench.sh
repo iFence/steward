@@ -58,7 +58,7 @@ case "$(uname -s)" in
     ;;
 esac
 
-echo "== 呼出延迟（手动）: 按 Ctrl+Alt+Space 并用秒表记录窗口出现时间 =="
+echo "== 呼出延迟（手动）: 按 Alt+Space 并用秒表记录窗口出现时间 =="
 
 kill "$PID" 2>/dev/null || true
 wait "$PID" 2>/dev/null || true

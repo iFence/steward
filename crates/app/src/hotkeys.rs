@@ -16,7 +16,7 @@ pub(crate) const SUMMON_ACTION: &str = "steward.summon";
 pub(crate) const SETTINGS_ACTION: &str = "steward.settings";
 
 pub(crate) fn default_summon_hotkey() -> HotKey {
-    HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::Space)
+    HotKey::new(Some(Modifiers::ALT), Code::Space)
 }
 
 pub(crate) fn default_settings_hotkey() -> HotKey {
@@ -285,6 +285,14 @@ fn modifier_prefix(hotkey: HotKey) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summon_hotkey_defaults_to_alt_space() {
+        assert_eq!(
+            default_summon_hotkey().to_string(),
+            crate::config::DEFAULT_SUMMON_HOTKEY
+        );
+    }
 
     #[test]
     fn settings_hotkey_defaults_to_ctrl_comma() {

@@ -75,6 +75,12 @@ const SETTINGS_ICON_PLUGINS: u32 = 0xa98bff;
 const SETTINGS_ICON_ABOUT: u32 = 0xf3a66b;
 
 const SETTINGS_SIDEBAR_WIDTH: f32 = 236.0;
+const SETTINGS_SIDEBAR_ITEM_MARGIN: f32 = 4.0;
+const SETTINGS_SIDEBAR_ACTIVE_INDICATOR_WIDTH: f32 = 3.0;
+const SETTINGS_SIDEBAR_ICON_PADDING: f32 = 8.0;
+const SETTINGS_SIDEBAR_HEADER_INSET: f32 = SETTINGS_SIDEBAR_ITEM_MARGIN
+    + SETTINGS_SIDEBAR_ACTIVE_INDICATOR_WIDTH
+    + SETTINGS_SIDEBAR_ICON_PADDING;
 const SETTINGS_CONTENT_PADDING: f32 = 32.0;
 const SETTINGS_CARD_RADIUS: f32 = 6.0;
 const SETTINGS_CONTROL_RADIUS: f32 = 4.0;
@@ -552,9 +558,11 @@ fn render_settings_sidebar(
             .accessibility_label(accessibility_label)
             .aria_selected(is_selected)
             .ghost()
-            .w(px(SETTINGS_SIDEBAR_WIDTH - 16.0))
+            .w(px(
+                SETTINGS_SIDEBAR_WIDTH - SETTINGS_SIDEBAR_ITEM_MARGIN * 2.0
+            ))
             .h(px(36.0))
-            .mx(px(8.0))
+            .mx(px(SETTINGS_SIDEBAR_ITEM_MARGIN))
             .rounded(px(SETTINGS_CONTROL_RADIUS))
             .p(px(0.0))
             .justify_start()
@@ -569,11 +577,11 @@ fn render_settings_sidebar(
             })
             .child(
                 h_flex()
-                    .h_full()
+                    .size_full()
                     .items_center()
                     .child(
                         div()
-                            .w(px(3.0))
+                            .w(px(SETTINGS_SIDEBAR_ACTIVE_INDICATOR_WIDTH))
                             .h(px(16.0))
                             .flex_shrink_0()
                             .rounded_full()
@@ -589,7 +597,7 @@ fn render_settings_sidebar(
                             .flex_1()
                             .h_full()
                             .items_center()
-                            .pl(px(11.0))
+                            .pl(px(SETTINGS_SIDEBAR_ICON_PADDING))
                             .gap(px(14.0))
                             .child(
                                 div()
@@ -629,12 +637,12 @@ fn render_settings_sidebar(
         .pt(px(18.0))
         .child(
             v_flex()
-                .pl(px(56.0))
+                .pl(px(SETTINGS_SIDEBAR_HEADER_INSET))
                 .gap(px(1.0))
                 .child(
                     div()
-                        .text_size(px(14.0))
-                        .font_weight(FontWeight::MEDIUM)
+                        .text_size(px(18.0))
+                        .font_weight(FontWeight::SEMIBOLD)
                         .child("Steward"),
                 )
                 .child(
@@ -1061,8 +1069,28 @@ fn render_plugins_page(
     let accent = parse_hex_color(&settings.accent).unwrap_or(palette::ACCENT);
     let active_tab = settings.plugin_list_tab;
 
-    let refresh_label = SharedString::from(i18n.translate("settings-plugin-sync-marketplace"));
-    let refresh_port = port.clone();
+    let tabs = PluginListTab::ALL.into_iter().map(|tab| {
+        let selected = active_tab == tab;
+        let clicked_view = view.clone();
+        let button = Button::new(format!("plugin-list-tab-{}", tab.id()))
+            .label(i18n.translate(tab.label_key()))
+            .aria_selected(selected)
+            .compact()
+            .on_click(move |_, _, cx| {
+                clicked_view.update(cx, |settings, cx| {
+                    if settings.plugin_list_tab != tab {
+                        settings.plugin_list_tab = tab;
+                        cx.notify();
+                    }
+                });
+            });
+        if selected {
+            button.primary()
+        } else {
+            button.ghost()
+        }
+        .into_any_element()
+    });
     let search = h_flex()
         .w_full()
         .items_center()
@@ -1085,15 +1113,13 @@ fn render_plugins_page(
                 ),
         )
         .child(
-            Button::new("plugin-marketplace-refresh")
-                .accessibility_label(refresh_label.clone())
-                .tooltip(refresh_label)
-                .icon(IconName::RefreshCw)
-                .ghost()
-                .compact()
-                .disabled(busy)
-                .loading(busy)
-                .on_click(move |_, _, _| refresh_port.sync_marketplace()),
+            h_flex()
+                .flex_shrink_0()
+                .gap(px(4.0))
+                .p(px(3.0))
+                .rounded(px(SETTINGS_CONTROL_RADIUS))
+                .bg(settings_control_fill())
+                .children(tabs),
         );
 
     let mut controls = v_flex()
@@ -1150,38 +1176,6 @@ fn render_plugins_page(
                 ),
         );
     }
-
-    let tabs = PluginListTab::ALL.into_iter().map(|tab| {
-        let selected = active_tab == tab;
-        let clicked_view = view.clone();
-        let button = Button::new(format!("plugin-list-tab-{}", tab.id()))
-            .label(i18n.translate(tab.label_key()))
-            .aria_selected(selected)
-            .compact()
-            .on_click(move |_, _, cx| {
-                clicked_view.update(cx, |settings, cx| {
-                    if settings.plugin_list_tab != tab {
-                        settings.plugin_list_tab = tab;
-                        cx.notify();
-                    }
-                });
-            });
-        if selected {
-            button.primary()
-        } else {
-            button.ghost()
-        }
-        .into_any_element()
-    });
-    controls = controls.child(
-        h_flex()
-            .w_full()
-            .gap(px(4.0))
-            .p(px(3.0))
-            .rounded(px(SETTINGS_CONTROL_RADIUS))
-            .bg(settings_control_fill())
-            .children(tabs),
-    );
 
     let mut body = v_flex().w_full().gap(px(18.0)).child(controls);
 
@@ -3288,7 +3282,7 @@ fn render_about_updates(
                                 .items_center()
                                 .justify_center()
                                 .rounded_full()
-                                .bg(cx.theme().background)
+                                .bg(cx.theme().muted)
                                 .text_color(cx.theme().muted_foreground)
                                 .child(Icon::new(IconName::RefreshCw).size(px(18.0))),
                         )
@@ -3350,7 +3344,7 @@ fn render_about_updates(
                         .items_center()
                         .justify_center()
                         .rounded_full()
-                        .bg(cx.theme().background)
+                        .bg(cx.theme().muted)
                         .text_color(cx.theme().muted_foreground)
                         .child(Icon::new(IconName::BookOpen).size(px(16.0))),
                 )
@@ -3606,7 +3600,6 @@ mod tests {
     fn recorded_keystroke_becomes_a_persistable_hotkey() {
         let keystroke = Keystroke {
             modifiers: Modifiers {
-                control: true,
                 alt: true,
                 ..Default::default()
             },
@@ -3616,7 +3609,7 @@ mod tests {
 
         assert_eq!(
             hotkey_from_keystroke(&keystroke).as_deref(),
-            Some("control+alt+Space")
+            Some("alt+Space")
         );
     }
 
