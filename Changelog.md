@@ -8,7 +8,7 @@ Conventions:
 - The content below the heading is what appears in the GitHub Release body and the in-app update dialog
 - End each version section with `---` or by starting the next version heading
 
-## Unreleased
+## v0.4.1
 
 - **WinUI 3 Settings redesign**: The Settings window now uses native Windows 11
   Mica, a 236px WinUI navigation rail with colored icon tiles and selection

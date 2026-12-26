@@ -186,11 +186,11 @@ $env:STEWARD_NSH_RELEASE_CERT = "<path-or-secret>"
 是可选配置，因为目录仓库也会每 15 分钟轮询一次官方插件 Release。
 
 ```powershell
-git tag v0.4.0
-git push origin v0.4.0
+git tag v0.4.1
+git push origin v0.4.1
 
-git tag calendar-v0.4.0
-git push origin calendar-v0.4.0
+git tag calendar-v0.3.1
+git push origin calendar-v0.3.1
 ```
 
 ## 文档
@@ -215,7 +215,7 @@ git push origin calendar-v0.4.0
 - [ ] NSH-4：实现与本地 Release 测量完成；阻塞于干净 VM 和生产产物验收
 - [ ] 插件进程隔离（Phase 3）：实现完成；阻塞于干净 VM 验收
 - [ ] M4 Windows 支持收尾：实现完成；阻塞于干净 VM、混合 DPI 和交互式 IME
-  验收
+      验收
 - [x] M5 插件生态 v1：脚手架、检查 UI、本地市场、签名/吊销、生命周期策略与自动检查
 
 ## 致谢

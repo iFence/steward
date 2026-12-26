@@ -185,11 +185,11 @@ optional because the catalog repository also polls official Releases every 15
 minutes.
 
 ```powershell
-git tag v0.4.0
-git push origin v0.4.0
+git tag v0.4.1
+git push origin v0.4.1
 
-git tag calendar-v0.4.0
-git push origin calendar-v0.4.0
+git tag calendar-v0.3.1
+git push origin calendar-v0.3.1
 ```
 
 ## Documentation
@@ -213,13 +213,13 @@ git push origin calendar-v0.4.0
 - [x] NSH-2: NSH Rust launcher and GPUI Kit settings
 - [x] NSH-3: NSH plugin windows and official plugin migration
 - [ ] NSH-4: implementation and local release measurements complete; blocked on
-  clean-VM and production-artifact acceptance
+      clean-VM and production-artifact acceptance
 - [ ] Plugin process isolation (Phase 3): implementation complete; blocked on
-  clean-VM acceptance
+      clean-VM acceptance
 - [ ] M4 Windows support polish: implementation complete; blocked on clean-VM,
-  mixed-DPI, and interactive IME acceptance
+      mixed-DPI, and interactive IME acceptance
 - [x] M5 plugin ecosystem v1: scaffolding, inspection UI, local marketplace,
-  publisher/revocation flows, lifecycle policies, and automated checks
+      publisher/revocation flows, lifecycle policies, and automated checks
 
 ## Acknowledgements
 

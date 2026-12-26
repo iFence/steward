@@ -8,7 +8,7 @@
 - 标题下方直接填写会展示在 GitHub Release 与应用更新弹窗中的 Markdown 内容
 - 使用 `---` 或下一个版本标题结束当前版本说明
 
-## Unreleased
+## v0.4.1
 
 - **WinUI 3 设置页重设计**：设置窗口采用 Windows 11 原生 Mica，并使用 236px
   WinUI 导航栏、彩色图标块与选中指示条、页面级标题、独立设置卡片、WinUI
