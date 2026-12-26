@@ -85,7 +85,7 @@ test("catalog entries use immutable release URLs and preview routing", () => {
     version: "1.2.0",
     admission,
     archiveName: "steward-plugin-calendar-1.2.0.zip",
-    archiveSha256: "b".repeat(64),
+    artifactSha256: "b".repeat(64),
     archiveSize: 1234,
     repository: "iFence/steward",
     tag: "calendar-v1.2.0-preview.1",
@@ -103,6 +103,7 @@ test("catalog entries use immutable release URLs and preview routing", () => {
     entry.artifactUrl,
     "https://github.com/iFence/steward/releases/download/calendar-v1.2.0-preview.1/steward-plugin-calendar-1.2.0.zip",
   );
+  assert.equal(entry.artifactSha256, "b".repeat(64));
   assert.equal(
     entry.sourceUrl,
     "https://github.com/iFence/steward/tree/calendar-v1.2.0-preview.1/packages/plugins/calendar",
@@ -190,14 +191,17 @@ test("the release generator builds metadata from the previous plugin tag", () =>
     const notes = readFileSync(join(temporaryRoot, "release", "release-notes.md"), "utf8");
     assert.equal(entry.version, "1.2.0");
     assert.equal(entry.channel, "stable");
+    assert.match(entry.artifactSha256, /^[0-9a-f]{64}$/);
     assert.equal(notes.includes("Previous plugin release: `calendar-v1.1.0`"), true);
     assert.equal(notes.includes("fix(calendar): repair month navigation"), true);
-    assert.equal(
-      readFileSync(join(temporaryRoot, "release", "SHA256SUMS-calendar.txt"), "utf8")
-        .trim()
-        .split(/\r?\n/).length,
-      3,
-    );
+    const checksums = readFileSync(
+      join(temporaryRoot, "release", "SHA256SUMS-calendar.txt"),
+      "utf8",
+    )
+      .trim()
+      .split(/\r?\n/);
+    assert.equal(checksums.length, 3);
+    assert.equal(entry.artifactSha256, checksums[0].split(/\s+/)[0]);
   } finally {
     rmSync(temporaryRoot, { recursive: true, force: true });
   }
