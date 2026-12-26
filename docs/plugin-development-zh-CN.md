@@ -39,12 +39,12 @@ Steward
 - Rust `1.100.0`
 - Node.js 20 或更高版本
 - pnpm 11
-- NSH CLI `0.10.1`
+- NSH CLI `0.11.1`
 
 安装 NSH CLI：
 
 ```powershell
-cargo install --locked --version 0.10.1 nsh-cli
+cargo install --locked --version 0.11.1 nsh-cli
 ```
 
 安装仓库依赖并验证基础环境：
@@ -71,12 +71,12 @@ nsh component add gpui
 ```
 
 源码版 `nsh` 不支持 `component add`，需要从对应 NSH 版本构建宿主。
-以下命令会把 NSH `v0.10.1` 的 GPUI 宿主构建到 Cargo bin 目录：
+以下命令会把 NSH `v0.11.1` 的 GPUI 宿主构建到 Cargo bin 目录：
 
 ```powershell
-$nshSource = "D:\rustprojects\nsh-v0.10.1"
+$nshSource = "D:\rustprojects\nsh-v0.11.1"
 
-git clone --depth 1 --branch v0.10.1 `
+git clone --depth 1 --branch v0.11.1 `
   https://github.com/longbridge/nsh.git `
   $nshSource
 
@@ -102,7 +102,7 @@ try {
 `steward-plugin new` 生成依赖已发布 SDK tarball 的独立项目：
 
 ```powershell
-cargo install --locked --version 0.10.1 nsh-cli
+cargo install --locked --version 0.11.1 nsh-cli
 cargo install --locked --git https://github.com/iFence/steward steward-plugin-cli
 
 steward-plugin new .\my-plugin `

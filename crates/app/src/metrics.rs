@@ -20,6 +20,10 @@ pub(crate) fn init() {
     let _ = SINK.set(sink);
 }
 
+pub(crate) fn enabled() -> bool {
+    matches!(SINK.get(), Some(Some(_)))
+}
+
 pub(crate) fn duration(event: &str, elapsed: Duration, fields: serde_json::Value) {
     let mut record = fields.as_object().cloned().unwrap_or_default();
     record.insert("event".into(), serde_json::Value::String(event.into()));

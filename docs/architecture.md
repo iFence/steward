@@ -37,6 +37,12 @@ use their native Windows shell icons when available. Plugins use the inline SVG
 from `plugin.json`, with a generic plugin fallback for older manifests. Built-in
 calculator and URL actions use Steward-owned SVG icons.
 
+On Windows, GPUI accessibility integration is enabled when
+`SPI_GETSCREENREADER` reports an active screen reader, or when
+`STEWARD_ENABLE_ACCESSIBILITY` explicitly enables it for another assistive
+technology. This avoids an unrelated UI Automation client activating AccessKit
+and forcing a full accessibility-tree rebuild on every launcher repaint.
+
 ## Windows Support
 
 The process declares PerMonitorV2 DPI awareness before creating GPUI surfaces.

@@ -24,6 +24,12 @@ Conventions:
 - **Tabbed plugin browser**: The Plugins page now has **All**, **Installed**,
   and **Not installed** tabs. Marketplace refresh is a compact icon button next
   to the search field, and installed plugin cards no longer expose rollback.
+- **Launcher input performance**: Steward now keeps the status bar pinned when
+  there are only a few results, avoids redundant scrolling and telemetry
+  allocation on repeated key presses, and builds GPUI's Windows accessibility
+  tree only when Windows reports an active screen reader (with an environment
+  override for other assistive technologies). Unrelated UI Automation clients
+  can no longer trigger a full accessibility-tree rebuild on every repaint.
 - **Independent plugin updates**: Official plugins can now be released and
   updated without waiting for a Steward app release. Settings > Plugins includes
   an opt-in switch for compatible stable official plugins; updates adding new

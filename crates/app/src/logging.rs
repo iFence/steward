@@ -7,6 +7,8 @@ use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::fmt;
 use tracing_subscriber::EnvFilter;
 
+const DEFAULT_LOG_FILTER: &str = "info,gpui::window::a11y=warn";
+
 pub(crate) struct LoggingGuard {
     _worker: WorkerGuard,
 }
@@ -20,7 +22,8 @@ pub(crate) fn init(data_dir: &Path) -> anyhow::Result<LoggingGuard> {
         .max_log_files(7)
         .build(&logs)?;
     let (writer, worker) = tracing_appender::non_blocking(appender);
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_FILTER));
     fmt()
         .with_env_filter(filter)
         .with_ansi(false)
@@ -67,8 +70,18 @@ mod tests {
         ));
         let guard = init(&dir).unwrap();
         tracing::info!("logging test message");
+        tracing::info!(target: "gpui::window::a11y", "suppressed focus diagnostic");
+        tracing::warn!(target: "gpui::window::a11y", "retained accessibility warning");
         drop(guard);
-        assert!(dir.join("logs").is_dir());
+        let logs = dir.join("logs");
+        let content = std::fs::read_dir(&logs)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| std::fs::read_to_string(entry.path()).unwrap_or_default())
+            .collect::<String>();
+        assert!(content.contains("logging test message"));
+        assert!(!content.contains("suppressed focus diagnostic"));
+        assert!(content.contains("retained accessibility warning"));
         std::fs::remove_dir_all(dir).ok();
     }
 }

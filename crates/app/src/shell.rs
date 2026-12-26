@@ -20,6 +20,7 @@ use crate::services::{services, LauncherServices, RowAction, WindowCommand};
 
 const MAX_VISIBLE_ROWS: usize = 8;
 const ROW_HEIGHT: f32 = 42.0;
+const RESULT_SEPARATOR_HEIGHT: f32 = 1.0;
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(40);
 const ACTION_MENU_MIN_HEIGHT: f32 = 380.0;
 const ACTION_MENU_HEADER_HEIGHT: f32 = 40.0;
@@ -157,7 +158,9 @@ pub fn StewardLauncher() -> impl IntoElement {
                                 }
                             } else {
                                 first_visible.set(0);
-                                list_ref.scroll_to_index(0, percentage(0.0), px(0.0), false);
+                                if previous_first_visible != 0 {
+                                    list_ref.scroll_to_index(0, percentage(0.0), px(0.0), false);
+                                }
                             }
                             app.send_window_command(WindowCommand::Resize { height });
                         }
@@ -273,10 +276,15 @@ pub fn StewardLauncher() -> impl IntoElement {
                 return;
             }
             let Some(next) = next_selection(selected.get_untracked(), len, delta) else {
-                // At either boundary the selection is already correct, but
-                // the list itself can still be offset by a pending or native
-                // scroll. Pin the boundary row back into view.
                 let current = selected.get_untracked().min(len - 1);
+                let first = first_visible.get_untracked();
+                // At either boundary the selection is already correct. Avoid
+                // issuing a scroll command on every repeat key when the row is
+                // already visible, but still recover from a pending or native
+                // scroll that has moved the boundary row out of view.
+                if current >= first && current < first + MAX_VISIBLE_ROWS {
+                    return;
+                }
                 let position = if delta < 0 { 0.0 } else { 1.0 };
                 selected.update(|selection| *selection = current);
                 list_ref.scroll_to_index(current as u32, percentage(position), px(0.0), false);
@@ -339,7 +347,9 @@ pub fn StewardLauncher() -> impl IntoElement {
         let submit = submit.clone();
         let set_actions_open = set_actions_open.clone();
         Rc::new(move |key: &str| {
-            crate::metrics::value("launcher_key", 1, serde_json::json!({ "key": key }));
+            if crate::metrics::enabled() {
+                crate::metrics::value("launcher_key", 1, serde_json::json!({ "key": key }));
+            }
             match key {
                 "up" | "ArrowUp" => {
                     if actions_open.get_untracked() {
@@ -454,6 +464,8 @@ pub fn StewardLauncher() -> impl IntoElement {
                         .child(
                             input()
                                 .element_ref(&input_ref)
+                                .native_id("steward-launcher-input")
+                                .role(AccessibilityRole::Search)
                                 .flex_1()
                                 .h(px(LAUNCHER_INPUT_HEIGHT))
                                 .bg(rgba(0x00000000))
@@ -468,11 +480,13 @@ pub fn StewardLauncher() -> impl IntoElement {
                                 .on_change({
                                     let filter = filter.clone();
                                     move |text: &str| {
-                                        crate::metrics::value(
-                                            "launcher_input_update",
-                                            text.chars().count() as u64,
-                                            serde_json::json!({}),
-                                        );
+                                        if crate::metrics::enabled() {
+                                            crate::metrics::value(
+                                                "launcher_input_update",
+                                                text.chars().count() as u64,
+                                                serde_json::json!({}),
+                                            );
+                                        }
                                         filter(text, SelectionMode::Reset);
                                     }
                                 })
@@ -491,20 +505,30 @@ pub fn StewardLauncher() -> impl IntoElement {
                         ),
                 )
                 .when(has_rows(), |this| {
-                    this.child(view().w_full().h(px(1.0)).bg(rgb(0xffffff).opacity(0.04)))
+                    this.child(
+                        view()
+                            .flex_none()
+                            .w_full()
+                            .h(px(RESULT_SEPARATOR_HEIGHT))
+                            .bg(rgb(0xffffff).opacity(0.04)),
+                    )
                 })
-                .child(view().flex_1().window_drag(false).child(result_list(
-                    rows,
-                    selected,
-                    &list_ref,
-                    first_visible,
-                    {
-                        let activate = activate.clone();
-                        move |index| activate(index)
-                    },
-                )))
                 .child(
                     view()
+                        .test_id("launcher-results")
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .flex_col()
+                        .window_drag(false)
+                        .child(result_list(rows, selected, &list_ref, first_visible, {
+                            let activate = activate.clone();
+                            move |index| activate(index)
+                        })),
+                )
+                .child(
+                    view()
+                        .test_id("launcher-status")
+                        .flex_none()
                         .h(px(LAUNCHER_STATUS_BAR_HEIGHT))
                         .w_full()
                         .px(px(LAUNCHER_INPUT_INSET))
@@ -579,7 +603,15 @@ pub fn StewardLauncher() -> impl IntoElement {
 }
 
 fn launcher_height(visible_rows: usize) -> f32 {
-    LAUNCHER_HEADER_HEIGHT + 8.0 + visible_rows as f32 * ROW_HEIGHT + LAUNCHER_STATUS_BAR_HEIGHT
+    LAUNCHER_HEADER_HEIGHT
+        + LAUNCHER_MARGIN * 2.0
+        + visible_rows as f32 * ROW_HEIGHT
+        + LAUNCHER_STATUS_BAR_HEIGHT
+        + if visible_rows == 0 {
+            0.0
+        } else {
+            RESULT_SEPARATOR_HEIGHT
+        }
 }
 
 fn launcher_height_with_actions(visible_rows: usize) -> f32 {
@@ -1064,6 +1096,8 @@ fn action_menu_content(
                     input()
                         .test_id("action-search")
                         .element_ref(&action_input_ref)
+                        .native_id("steward-action-search-input")
+                        .role(AccessibilityRole::Search)
                         .flex_1()
                         .h(px(30.0))
                         .bg(rgba(0x00000000))
@@ -1378,6 +1412,7 @@ mod tests {
     use std::time::Duration;
 
     use nsh_core::element::EngineContext;
+    use nsh_core::geometry::{Points, Size};
     use nsh_engine::EngineConfig;
     use nsh_engine::Root;
     use nsh_testing::Headless;
@@ -1389,6 +1424,7 @@ mod tests {
         primary_action_label, row_path, submission_action, ActionMenuItemKind, StewardLauncher,
     };
     use crate::{
+        config::{LAUNCHER_MARGIN, LAUNCHER_STATUS_BAR_HEIGHT, LAUNCHER_WIDTH},
         i18n::UiStrings,
         launcher_model::{FeatureId, LauncherItem, LauncherSection},
         services::{AppServices, RowAction, SearchReply, SearchRequest, UiSettings, WindowCommand},
@@ -1458,12 +1494,88 @@ mod tests {
     #[test]
     fn launcher_height_includes_the_status_bar() {
         assert_eq!(launcher_height(0), 102.0);
-        assert_eq!(launcher_height(8), 438.0);
+        assert_eq!(launcher_height(1), 145.0);
+        assert_eq!(launcher_height(8), 439.0);
         assert_eq!(launcher_height_with_actions(0), 380.0);
-        assert_eq!(launcher_height_with_actions(8), 438.0);
+        assert_eq!(launcher_height_with_actions(8), 439.0);
         assert_eq!(action_menu_height(0), 127.0);
         assert_eq!(action_menu_height(1), 119.0);
         assert_eq!(action_menu_height(5), 247.0);
+    }
+
+    #[test]
+    fn status_bar_stays_pinned_to_bottom_with_one_result() {
+        let placeholder = "Search apps, files, settings, or type a command...";
+        let (request_tx, request_rx) = crossbeam_channel::unbounded::<SearchRequest>();
+        std::thread::spawn(move || {
+            while let Ok(request) = request_rx.recv() {
+                let _ = request.reply.send(SearchReply {
+                    generation: request.generation,
+                    items: items_from_rows(
+                        vec![LauncherRow {
+                            id: "app:notepad".into(),
+                            title: "Notepad".into(),
+                            subtitle: "Application".into(),
+                            icon: None,
+                            subtitle_placement: Default::default(),
+                        }],
+                        vec![RowAction::LaunchApp(PathBuf::from(
+                            r"C:\Windows\notepad.exe",
+                        ))],
+                    ),
+                });
+            }
+        });
+        let (command_tx, command_rx) = crossbeam_channel::unbounded();
+        let services = Arc::new(AppServices::new(
+            request_tx,
+            command_tx,
+            UiSettings::new(
+                "en".into(),
+                ui_strings(placeholder),
+                "#863bff".into(),
+                false,
+                "control+alt+Space".into(),
+                "control+Comma".into(),
+                false,
+            ),
+            Arc::new(AtomicU64::new(0)),
+        ));
+        let config = EngineConfig {
+            context: EngineContext::default().with(std::sync::Arc::new(services.launcher())),
+            ..EngineConfig::new(Root::of::<StewardLauncher>())
+        };
+        let mut app = Headless::start(config).unwrap();
+        app.wait_for("text:Notepad").unwrap();
+
+        let height = command_rx
+            .try_iter()
+            .filter_map(|command| match command {
+                WindowCommand::Resize { height } => Some(height),
+                _ => None,
+            })
+            .last()
+            .expect("the result count resizes the launcher");
+        assert_eq!(height, launcher_height(1));
+        app.set_viewport(Size::new(Points(LAUNCHER_WIDTH), Points(height)))
+            .unwrap();
+
+        let status = app
+            .screen()
+            .layout("id:launcher-status")
+            .unwrap()
+            .expect("the status bar is laid out");
+        let status_bottom = status.bounds.origin.y.0 + status.bounds.size.height.0;
+        let expected_bottom = height - LAUNCHER_MARGIN;
+        assert!(
+            (status_bottom - expected_bottom).abs() < 0.01,
+            "status bottom {status_bottom} should be pinned to {expected_bottom} in a {height}px launcher"
+        );
+        assert!(
+            status.bounds.size.height.0 >= LAUNCHER_STATUS_BAR_HEIGHT,
+            "status height {} should not be compressed",
+            status.bounds.size.height.0
+        );
     }
 
     #[test]

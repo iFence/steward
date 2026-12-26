@@ -54,7 +54,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::App;
-use gpui_platform::application;
 use steward_storage::Storage;
 use tracing::{error, info, warn};
 
@@ -62,6 +61,21 @@ use crate::config::{CHECK_UPDATES_SETTING, DEFAULT_ACCENT, LANGUAGE_SETTING, THE
 use crate::i18n::Localization;
 use crate::services::{AppServices, SearchState, UiSettings};
 use crate::state::AppState;
+
+fn gpui_app() -> gpui::Application {
+    // GPUI Fast couples its paint-reuse bookkeeping to the accessibility
+    // tree: disabling it leaves painted frames lagging behind state changes
+    // (typed text only appears on a later repaint, resized windows keep the
+    // previous layout). Keep accessibility enabled by default;
+    // `STEWARD_DISABLE_ACCESSIBILITY=1` remains an escape hatch for
+    // diagnosing UI Automation overhead.
+    let platform = gpui_platform::current_platform(false);
+    if std::env::var_os("STEWARD_DISABLE_ACCESSIBILITY").is_some() {
+        gpui::Application::new_inaccessible(platform)
+    } else {
+        gpui::Application::with_platform(platform)
+    }
+}
 
 fn main() {
     let process_started = std::time::Instant::now();
@@ -233,7 +247,7 @@ fn main() {
         _instance: instance,
     }));
 
-    application().with_assets(gpui_kit::assets::AllAssets).run({
+    gpui_app().with_assets(gpui_kit::assets::AllAssets).run({
         let state = state.clone();
         let i18n = i18n.clone();
         let services = services.clone();

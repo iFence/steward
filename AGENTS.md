@@ -77,9 +77,9 @@ Steward plugin host process (one per open plugin window)
   `[workspace.dependencies]`.
 - Use `nucleo` for fuzzy matching, `rusqlite` for SQLite, `serde` for JSON,
   and NSH crates for UI/runtime behavior.
-- Pin `gpui-fast` and `gpui-fast-platform` to `=0.1.23`, and `gpui-kit` to
-  `=1.0.0`. Keep them on the latest compatible set for the pinned NSH line.
-- Pin the published NSH crates to `=0.10.1`. Use the published
+- Pin `gpui-fast` and `gpui-fast-platform` to `=0.1.24`, and `gpui-kit` to
+  `=1.1.0`. Keep them on the latest compatible set for the pinned NSH line.
+- Pin the published NSH crates to `=0.11.1`. Use the published
   `nsh-platform-gpui` crate directly. Update `docs/nsh-migration.md` before
   changing these pins.
 - Keep the runtime footprint small. Do not add a second matcher, database

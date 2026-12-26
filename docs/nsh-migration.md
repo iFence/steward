@@ -55,15 +55,15 @@ application runtime:
 1. Steward's launcher is an NSH Rust root rendered by `nsh-platform-gpui`;
    the settings window is a GPUI Kit view with `Root` and `Settings`.
 2. The product uses GPUI Fast directly and pins:
-   - `gpui-fast = =0.1.23`
-   - `gpui-fast-platform = =0.1.23`
-   - `gpui-kit = =1.0.0` with default features disabled and its `gpui-fast`
+   - `gpui-fast = =0.1.24`
+   - `gpui-fast-platform = =0.1.24`
+   - `gpui-kit = =1.1.0` with default features disabled and its `gpui-fast`
      backend explicitly selected, so NSH and the settings components share one
      GPUI backend.
-3. NSH crates are pinned to published version `0.10.1`. GPUI Fast `0.1.23`,
-   GPUI Kit `1.0.0`, and NSH `0.10.1` are upgraded together without a
-   compatibility patch. `nsh-platform-gpui 0.10.1` requires GPUI Fast
-   `0.1.23`, and GPUI Kit `1.0.0` targets the same backend. Keep the exact
+3. NSH crates are pinned to published version `0.11.1`. GPUI Fast `0.1.24`,
+   GPUI Kit `1.1.0`, and NSH `0.11.1` are upgraded together without a
+   compatibility patch. `nsh-platform-gpui 0.11.1` requires GPUI Fast
+   `0.1.24`, and GPUI Kit `1.1.0` targets the same backend. Keep the exact
    compatible set.
 4. Each plugin command opens one isolated plugin-host presentation. Schema-v3
    commands select `windowed` or `embedded`; embedded uses a managed frameless
@@ -350,6 +350,22 @@ Evidence:
   The official-plugin `nsh test` and release-build rerun with the 0.10.1 CLI
   remains to be run when Cargo's package cache is no longer held by another
   process; CI now installs the pinned 0.10.1 CLI.
+- Dependency refresh (2026-12-26): NSH crates and CLI moved from `0.10.1` to
+  `0.11.1`, GPUI Fast and its platform crate from `0.1.23` to `0.1.24`, and
+  GPUI Kit from `1.0.0` to `1.1.0`. The upgrade fixes a repaint regression in
+  GPUI Fast `0.1.23` where the launcher's painted frame lagged input state:
+  typed characters only appeared after a later repaint, backspaces looked
+  ignored, and resized windows kept the previous layout so the status bar
+  floated above the bottom. Evidence: `launcher_input_update` metrics showed
+  the text model advancing correctly while screenshots showed stale pixels.
+  `nsh-platform-gpui 0.11.1` requires GPUI Fast `0.1.24`, and GPUI Kit `1.1.0`
+  targets the same backend. CI installs the pinned 0.11.1 CLI.
+- NSH 0.11.1 validation passed with `cargo fmt --all --check`,
+  `cargo clippy --workspace --all-targets -- -D warnings`, and
+  `cargo test --workspace` (287 passed, 0 failed). Launcher input and window
+  resize behavior was verified live on Windows: keystrokes repaint the query
+  immediately, backspaces delete instantly, and the status bar stays pinned
+  to the bottom of the resized window.
 
 ### NSH-2: Steward shell
 
