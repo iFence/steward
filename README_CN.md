@@ -189,8 +189,8 @@ $env:STEWARD_NSH_RELEASE_CERT = "<path-or-secret>"
 git tag v0.4.1
 git push origin v0.4.1
 
-git tag calendar-v0.3.1
-git push origin calendar-v0.3.1
+git tag calendar-v0.3.2
+git push origin calendar-v0.3.2
 ```
 
 ## 文档
