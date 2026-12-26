@@ -30,6 +30,10 @@ Conventions:
   tree only when Windows reports an active screen reader (with an environment
   override for other assistive technologies). Unrelated UI Automation clients
   can no longer trigger a full accessibility-tree rebuild on every repaint.
+- **Calendar window**: Calendar now opens in an ordinary resizable window that
+  can be moved, minimized, and switched behind other applications. The launcher
+  clears as soon as a windowed plugin starts, and pending launches are processed
+  without waiting for the idle polling interval.
 - **Independent plugin updates**: Official plugins can now be released and
   updated without waiting for a Steward app release. Settings > Plugins includes
   an opt-in switch for compatible stable official plugins; updates adding new

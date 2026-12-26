@@ -93,7 +93,7 @@
       "title": "Calendar",
       "keywords": ["日历", "rili", "rl"],
       "trigger": { "type": "command" },
-      "presentation": "embedded"
+      "presentation": "windowed"
     }
   ]
 }

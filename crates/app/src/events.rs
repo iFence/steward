@@ -12,6 +12,9 @@ use crate::config::{MENU_QUIT, MENU_SETTINGS};
 use crate::handlers;
 use crate::state::AppState;
 
+const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(20);
+const PLUGIN_LAUNCH_POLL_INTERVAL: Duration = Duration::from_millis(4);
+
 pub(crate) fn spawn(state: Rc<RefCell<AppState>>, cx: &mut App) -> anyhow::Result<()> {
     let hotkey_events = GlobalHotKeyEvent::receiver();
     let tray_events = TrayIconEvent::receiver();
@@ -140,9 +143,15 @@ pub(crate) fn spawn(state: Rc<RefCell<AppState>>, cx: &mut App) -> anyhow::Resul
             }
         }
 
-        cx.background_executor()
-            .timer(Duration::from_millis(20))
-            .await;
+        // Package verification and child startup run off the UI thread. Poll
+        // tightly only while a launch is in flight so Enter is not delayed by
+        // most of the idle 20 ms frame budget.
+        let poll_interval = if state.borrow().search.borrow().has_pending_launch() {
+            PLUGIN_LAUNCH_POLL_INTERVAL
+        } else {
+            IDLE_POLL_INTERVAL
+        };
+        cx.background_executor().timer(poll_interval).await;
     })
     .detach();
     Ok(())

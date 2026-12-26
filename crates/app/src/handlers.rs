@@ -281,6 +281,7 @@ pub(crate) fn drain_plugin_launches(cx: &mut AsyncApp, state: &Rc<RefCell<AppSta
                         steward_plugin_contract::PluginErrorCode::LoadFailed,
                         &format!("{error:#}"),
                     );
+                    show_launcher(cx, state);
                 } else if let Some(session_id) =
                     state.borrow().plugin_windows.session_id(&latest.plugin_id)
                 {
@@ -303,6 +304,9 @@ pub(crate) fn drain_plugin_launches(cx: &mut AsyncApp, state: &Rc<RefCell<AppSta
                     .developer_diagnostics()
                     .record_failure(&request.plugin_id, None, code, &error);
                 report_launch_failure(state, &request, code, &error);
+                if request.presentation == steward_plugin_contract::PresentationMode::Windowed {
+                    show_launcher(cx, state);
+                }
             }
         }
     }
@@ -812,6 +816,9 @@ pub(crate) fn start_plugin_launch(
     let activation_started = std::time::Instant::now();
     let focused = crate::plugin_window::focus_and_send(cx, state, &request);
     if focused {
+        if request.presentation == steward_plugin_contract::PresentationMode::Windowed {
+            hide_launcher(cx, state);
+        }
         crate::metrics::duration(
             "plugin_focus",
             activation_started.elapsed(),
@@ -851,14 +858,30 @@ pub(crate) fn start_plugin_launch(
         .search
         .borrow_mut()
         .start_launch(request.clone());
-    if let Err(error) = launch_result {
-        record_failed_launch(state, &request.plugin_id, error.code());
-        state
-            .borrow()
-            .services
-            .developer_diagnostics()
-            .record_failure(&request.plugin_id, None, error.code(), &error.to_string());
-        report_launch_failure(state, &request, error.code(), &error.to_string());
+    match launch_result {
+        Ok(()) => {
+            if request.presentation == steward_plugin_contract::PresentationMode::Windowed {
+                // Match normal application launches: remove the launcher
+                // immediately instead of leaving it on screen while the
+                // verified child process creates its first frame.
+                hide_launcher(cx, state);
+            }
+        }
+        Err(error) => {
+            record_failed_launch(state, &request.plugin_id, error.code());
+            state
+                .borrow()
+                .services
+                .developer_diagnostics()
+                .record_failure(&request.plugin_id, None, error.code(), &error.to_string());
+            report_launch_failure(state, &request, error.code(), &error.to_string());
+        }
+    }
+}
+
+fn hide_launcher(cx: &mut App, state: &Rc<RefCell<AppState>>) {
+    if let Some(handle) = state.borrow().window {
+        let _ = handle.update(cx, |_, window, cx| crate::window::hide_window(window, cx));
     }
 }
 

@@ -69,6 +69,36 @@ const DEFAULT_READ_BYTES: u64 = 1024 * 1024;
 static NEXT_PLUGIN_SESSION: AtomicU64 = AtomicU64::new(1);
 static NEXT_CONFIRMATION_ID: AtomicU64 = AtomicU64::new(1);
 
+fn plugin_window_options(
+    presentation: PresentationMode,
+    title: String,
+    bounds: Bounds<gpui::Pixels>,
+) -> WindowOptions {
+    let embedded = presentation == PresentationMode::Embedded;
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(title.into()),
+            appears_transparent: embedded,
+            ..Default::default()
+        }),
+        is_resizable: !embedded,
+        is_minimizable: !embedded,
+        window_min_size: (!embedded).then_some(size(
+            px(PLUGIN_WINDOW_MIN_WIDTH),
+            px(PLUGIN_WINDOW_MIN_HEIGHT),
+        )),
+        kind: if embedded {
+            WindowKind::PopUp
+        } else {
+            WindowKind::Normal
+        },
+        show: !embedded,
+        focus: !embedded,
+        ..Default::default()
+    }
+}
+
 /// The shell's handle to one isolated plugin host process.
 pub(crate) struct PluginProcess {
     child: Child,
@@ -1729,118 +1759,92 @@ fn run_child_window(
                 let first_frame_reported = Arc::new(AtomicBool::new(false));
                 let escape_requested = Arc::new(AtomicBool::new(false));
                 let request = initial.clone();
-                let opening = cx.open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        titlebar: Some(TitlebarOptions {
-                            title: Some(title.clone().into()),
-                            appears_transparent: embedded,
-                            ..Default::default()
-                        }),
-                        is_resizable: !embedded,
-                        is_minimizable: !embedded,
-                        window_min_size: (!embedded).then_some(size(
-                            px(PLUGIN_WINDOW_MIN_WIDTH),
-                            px(PLUGIN_WINDOW_MIN_HEIGHT),
-                        )),
-                        kind: if embedded {
-                            WindowKind::PopUp
-                        } else {
-                            WindowKind::Normal
-                        },
-                        show: !embedded,
-                        focus: !embedded,
-                        ..Default::default()
-                    },
-                    {
-                        let host = host.clone();
-                        let events = events.clone();
-                        let fatal_error = fatal_error.clone();
-                        let healthy = healthy.clone();
-                        let first_frame_reported = first_frame_reported.clone();
-                        let escape_requested = escape_requested.clone();
-                        move |window, cx| {
-                            let app = cx.new(|cx| {
-                                let options = AppOptions {
-                                    app_id,
-                                    title: plugin_id.clone(),
-                                    data_dir: Some(nsh_data_dir.clone().join(&request.plugin_id)),
-                                    // Steward owns the GPUI window. Let NSH
-                                    // mount the bundle root inside this AppView
-                                    // instead of opening an implicit second
-                                    // desktop window that has no host content.
-                                    inline_root: true,
-                                    limits: plugin_limits(),
-                                    host: host.clone(),
-                                    ..AppOptions::default()
-                                };
-                                let view = new_view(options, window, cx);
-                                view.on_app_error({
-                                    let events = events.clone();
-                                    let fatal_error = fatal_error.clone();
-                                    let healthy = healthy.clone();
-                                    let request = request.clone();
-                                    move |error| {
-                                        tracing::error!(
-                                            plugin_id = %request.plugin_id,
-                                            error = %error,
-                                            fatal = error.is_fatal(),
-                                            "plugin application error"
-                                        );
-                                        if error.is_fatal() {
-                                            let message = error.to_string();
-                                            if let Ok(mut fatal) = fatal_error.lock() {
-                                                if fatal.is_none() {
-                                                    *fatal = Some(message.clone());
-                                                    events.failed(
-                                                        session_id,
-                                                        if healthy.load(Ordering::Relaxed) {
-                                                            PluginErrorCode::RuntimeError
-                                                        } else {
-                                                            PluginErrorCode::FirstFrameFailed
-                                                        },
-                                                        message,
-                                                    );
-                                                }
+                let opening = cx.open_window(plugin_window_options(presentation, title, bounds), {
+                    let host = host.clone();
+                    let events = events.clone();
+                    let fatal_error = fatal_error.clone();
+                    let healthy = healthy.clone();
+                    let first_frame_reported = first_frame_reported.clone();
+                    let escape_requested = escape_requested.clone();
+                    move |window, cx| {
+                        let app = cx.new(|cx| {
+                            let options = AppOptions {
+                                app_id,
+                                title: plugin_id.clone(),
+                                data_dir: Some(nsh_data_dir.clone().join(&request.plugin_id)),
+                                // Steward owns the GPUI window. Let NSH
+                                // mount the bundle root inside this AppView
+                                // instead of opening an implicit second
+                                // desktop window that has no host content.
+                                inline_root: true,
+                                limits: plugin_limits(),
+                                host: host.clone(),
+                                ..AppOptions::default()
+                            };
+                            let view = new_view(options, window, cx);
+                            view.on_app_error({
+                                let events = events.clone();
+                                let fatal_error = fatal_error.clone();
+                                let healthy = healthy.clone();
+                                let request = request.clone();
+                                move |error| {
+                                    tracing::error!(
+                                        plugin_id = %request.plugin_id,
+                                        error = %error,
+                                        fatal = error.is_fatal(),
+                                        "plugin application error"
+                                    );
+                                    if error.is_fatal() {
+                                        let message = error.to_string();
+                                        if let Ok(mut fatal) = fatal_error.lock() {
+                                            if fatal.is_none() {
+                                                *fatal = Some(message.clone());
+                                                events.failed(
+                                                    session_id,
+                                                    if healthy.load(Ordering::Relaxed) {
+                                                        PluginErrorCode::RuntimeError
+                                                    } else {
+                                                        PluginErrorCode::FirstFrameFailed
+                                                    },
+                                                    message,
+                                                );
                                             }
                                         }
                                     }
-                                });
-                                view.run_package(&package);
-                                view.focus_handle(cx).focus(window, cx);
-                                let _ = host.send(
-                                    "steward.visibility",
-                                    serde_json::json!({ "visible": true }),
-                                );
-                                let visibility_host = host.clone();
-                                let visibility_events = events.clone();
-                                cx.observe_window_activation(window, move |_, window, _| {
-                                    let visible = window.is_window_active();
-                                    let _ = visibility_host.send(
-                                        "steward.visibility",
-                                        serde_json::json!({ "visible": visible }),
-                                    );
-                                    visibility_events.presentation(
-                                        session_id,
-                                        PluginPresentationEvent::VisibilityChanged { visible },
-                                    );
-                                })
-                                .detach();
-                                view
+                                }
                             });
-                            cx.new(|_| PluginFrameView {
-                                app,
-                                session_id,
-                                events: events.clone(),
-                                embedded,
-                                escape_requested: escape_requested.clone(),
-                                fatal_error: fatal_error.clone(),
-                                first_frame_reported: first_frame_reported.clone(),
-                                healthy: healthy.clone(),
+                            view.run_package(&package);
+                            view.focus_handle(cx).focus(window, cx);
+                            let _ = host
+                                .send("steward.visibility", serde_json::json!({ "visible": true }));
+                            let visibility_host = host.clone();
+                            let visibility_events = events.clone();
+                            cx.observe_window_activation(window, move |_, window, _| {
+                                let visible = window.is_window_active();
+                                let _ = visibility_host.send(
+                                    "steward.visibility",
+                                    serde_json::json!({ "visible": visible }),
+                                );
+                                visibility_events.presentation(
+                                    session_id,
+                                    PluginPresentationEvent::VisibilityChanged { visible },
+                                );
                             })
-                        }
-                    },
-                );
+                            .detach();
+                            view
+                        });
+                        cx.new(|_| PluginFrameView {
+                            app,
+                            session_id,
+                            events: events.clone(),
+                            embedded,
+                            escape_requested: escape_requested.clone(),
+                            fatal_error: fatal_error.clone(),
+                            first_frame_reported: first_frame_reported.clone(),
+                            healthy: healthy.clone(),
+                        })
+                    }
+                });
                 cx.spawn(async move |cx| match opening.await {
                     Ok(handle) => {
                         if embedded {
@@ -2732,6 +2736,36 @@ pub(crate) fn broadcast_theme(state: &Rc<RefCell<AppState>>, accent: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windowed_plugins_use_normal_resizable_windows() {
+        let bounds = Bounds {
+            origin: gpui::point(px(0.0), px(0.0)),
+            size: size(px(PLUGIN_WINDOW_WIDTH), px(PLUGIN_WINDOW_HEIGHT)),
+        };
+
+        let windowed = plugin_window_options(PresentationMode::Windowed, "Calendar".into(), bounds);
+        assert_eq!(windowed.kind, WindowKind::Normal);
+        assert!(windowed.is_resizable);
+        assert!(windowed.is_movable);
+        assert!(windowed.is_minimizable);
+        assert!(windowed.show);
+        assert!(windowed.focus);
+        assert!(windowed.window_min_size.is_some());
+        assert!(
+            !windowed
+                .titlebar
+                .as_ref()
+                .expect("plugin window titlebar")
+                .appears_transparent
+        );
+
+        let embedded = plugin_window_options(PresentationMode::Embedded, "Calendar".into(), bounds);
+        assert_eq!(embedded.kind, WindowKind::PopUp);
+        assert!(!embedded.is_resizable);
+        assert!(!embedded.is_minimizable);
+        assert!(!embedded.show);
+    }
 
     #[test]
     fn rust_host_parsers_accept_every_committed_sdk_fixture() {

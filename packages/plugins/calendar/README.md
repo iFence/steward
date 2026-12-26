@@ -1,8 +1,9 @@
 # Calendar
 
 Official NSH TSX plugin. Type `calendar`, `日历`, `rili`, or `rl` in Steward to
-open a launcher-positioned calendar page with Gregorian dates and their Chinese
-lunar equivalents. Each day shows its lunar day (or month start/festival).
+open a standalone calendar window with Gregorian dates and their Chinese lunar
+equivalents. The window can be moved, resized, and minimized like a normal
+application window. Each day shows its lunar day (or month start/festival).
 
 The interface follows Steward's language setting and supports English,
 Simplified Chinese, Japanese, Korean, German, French, and Russian. In the
@@ -11,13 +12,13 @@ Settings can switch the week start between Monday and Sunday and hide the ISO
 week-number column.
 
 The command accepts `calendar +3`, `calendar -1`, or an absolute
-`calendar 2026-09`. Use the header buttons to move between months or return
-to today. In embedded presentation, the Back button or Escape returns to the
-launcher. Clicking a day keeps a selected state that is visually distinct from
+`calendar 2026-09`. Use the header buttons to move between months or return to
+today. Clicking a day keeps a selected state that is visually distinct from
 today's marker. A small label after the month title shows how many days the
 selected date is before or after today, and is hidden when the selected date is
 today. Use Left/Right to move the selection by one day and Up/Down to move it
-by one week.
+by one week. A custom host can still request embedded presentation; in that
+mode the Back button or Escape returns to the launcher.
 Leading and trailing cells show adjacent-month dates in a muted color; clicking
 one switches to that month.
 

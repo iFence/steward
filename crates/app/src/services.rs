@@ -526,6 +526,10 @@ impl SearchState {
         self.plugins.start_launch(request)
     }
 
+    pub(crate) fn has_pending_launch(&self) -> bool {
+        self.plugins.has_pending_launch()
+    }
+
     pub fn refresh_plugins(&mut self) {
         self.plugins.refresh_now();
     }
@@ -799,6 +803,7 @@ mod tests {
         state
             .plugins
             .insert_pending_launch_for_test("com.example.test", request("first"), rx);
+        assert!(state.plugins.has_pending_launch());
         state.start_launch(request("second")).unwrap();
         assert_eq!(
             state.plugins.pending_launch_command("com.example.test"),
@@ -811,6 +816,7 @@ mod tests {
                 ..
             })
         ));
+        assert!(!state.plugins.has_pending_launch());
         std::fs::remove_dir_all(dir).ok();
     }
 

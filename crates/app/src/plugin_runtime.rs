@@ -80,6 +80,10 @@ impl PluginRuntimeState {
         Ok(())
     }
 
+    pub(crate) fn has_pending_launch(&self) -> bool {
+        !self.pending_launches.is_empty()
+    }
+
     pub(crate) fn accept_receipt(
         &mut self,
         receipt: &nsh_package::PackageReceipt,

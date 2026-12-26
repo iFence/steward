@@ -973,6 +973,10 @@ mod tests {
         ))
         .unwrap();
         calendar.validate().unwrap();
+        assert_eq!(
+            calendar.commands[0].presentation(),
+            PresentationMode::Windowed
+        );
         let week_start = calendar.preferences.field("weekStartsOn").unwrap();
         assert_eq!(week_start.localized_title("zh"), "每周起始日");
         assert_eq!(
