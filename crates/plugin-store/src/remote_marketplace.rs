@@ -116,6 +116,8 @@ struct CacheMetadata {
     catalog_sha256: String,
     #[serde(default)]
     catalog_sequence: u64,
+    #[serde(default)]
+    source_sequences: BTreeMap<String, u64>,
 }
 
 struct FetchedCatalog {
@@ -124,6 +126,12 @@ struct FetchedCatalog {
     metadata: CacheMetadata,
     fetched: bool,
     not_modified: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CachedCatalogStatus {
+    Verified,
+    MissingSignature,
 }
 
 pub(crate) fn sync(store: &PluginStore) -> Result<RemoteMarketplaceSyncReport> {
@@ -159,32 +167,58 @@ fn sync_from_source(store: &PluginStore, source_url: &str) -> Result<RemoteMarke
     let sequence = catalog.sequence;
     let metadata_path = store.marketplace_dir().join(CACHE_METADATA_FILE);
     let previous_metadata = read_metadata(&metadata_path);
-    let previous_sequence = previous_metadata
+    let same_source_metadata = previous_metadata
         .as_ref()
+        .filter(|metadata| metadata.source_url == source_url);
+    // Sequence numbers are scoped to one catalog source. The CDN and the
+    // GitHub fallback use independent sequences, while `sourceSequences`
+    // keeps each source's high-water mark across failovers.
+    let previous_sequence = same_source_metadata
         .map(|metadata| metadata.catalog_sequence)
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .max(
+            previous_metadata
+                .as_ref()
+                .and_then(|metadata| metadata.source_sequences.get(source_url).copied())
+                .unwrap_or_default(),
+        );
     if sequence < previous_sequence {
         anyhow::bail!(
-            "marketplace catalog sequence {} is older than cached sequence {}",
+            "marketplace catalog sequence {} from {} is older than cached sequence {}",
             sequence,
+            source_url,
             previous_sequence
         );
     }
     if fetched.fetched
         && sequence > 0
         && sequence == previous_sequence
-        && previous_metadata
-            .as_ref()
+        && same_source_metadata
             .is_some_and(|metadata| metadata.catalog_sha256 != fetched.metadata.catalog_sha256)
     {
         anyhow::bail!("marketplace catalog bytes changed without advancing sequence {sequence}");
     }
     let entries = catalog.into_entries(source_url)?;
+    let source_changed = previous_metadata
+        .as_ref()
+        .is_none_or(|metadata| metadata.source_url != source_url);
+    let mut source_sequences = previous_metadata
+        .as_ref()
+        .map(|metadata| metadata.source_sequences.clone())
+        .unwrap_or_default();
+    if let Some(metadata) = previous_metadata.as_ref() {
+        source_sequences
+            .entry(metadata.source_url.clone())
+            .and_modify(|known| *known = (*known).max(metadata.catalog_sequence))
+            .or_insert(metadata.catalog_sequence);
+    }
+    source_sequences.insert(source_url.to_owned(), sequence);
     fetched.metadata.catalog_sequence = sequence;
+    fetched.metadata.source_sequences = source_sequences;
     if let Some(signature) = fetched.signature.as_deref() {
         atomic_write(&store.marketplace_dir().join(SIGNATURE_FILE), signature)?;
     }
-    if fetched.fetched || previous_sequence != sequence {
+    if fetched.fetched || previous_sequence != sequence || source_changed {
         atomic_write(&store.marketplace_dir().join(CATALOG_FILE), &fetched.bytes)?;
         atomic_write(
             &metadata_path,
@@ -253,22 +287,35 @@ fn sync_from_source(store: &PluginStore, source_url: &str) -> Result<RemoteMarke
     })
 }
 
-pub(crate) fn validate_cached_catalog(store: &PluginStore) -> Result<()> {
+pub(crate) fn validate_cached_catalog(store: &PluginStore) -> Result<CachedCatalogStatus> {
     let trust_roots = store.catalog_trust_roots();
     if trust_roots.is_empty() {
-        return Ok(());
+        return Ok(CachedCatalogStatus::Verified);
     }
     let catalog_path = store.marketplace_dir().join(CATALOG_FILE);
     if !catalog_path.exists() {
-        return Ok(());
+        return Ok(CachedCatalogStatus::Verified);
     }
     let signature_path = store.marketplace_dir().join(SIGNATURE_FILE);
-    let signature = std::fs::read(&signature_path)
-        .with_context(|| format!("read cached catalog signature {}", signature_path.display()))?;
+    let signature = match std::fs::read(&signature_path) {
+        Ok(signature) => signature,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // Catalog and signature writes are paired, but earlier builds and
+            // interrupted upgrades could leave the catalog behind. Treat this
+            // as an unavailable cache and let the next sync repair both files.
+            return Ok(CachedCatalogStatus::MissingSignature);
+        }
+        Err(error) => {
+            return Err(error).with_context(|| {
+                format!("read cached catalog signature {}", signature_path.display())
+            });
+        }
+    };
     let catalog = std::fs::read(&catalog_path)
         .with_context(|| format!("read cached catalog {}", catalog_path.display()))?;
     catalog_signature::verify(&catalog, &signature, trust_roots)
-        .context("verify cached remote marketplace catalog")
+        .context("verify cached remote marketplace catalog")?;
+    Ok(CachedCatalogStatus::Verified)
 }
 
 pub(crate) fn download_entry(store: &PluginStore, entry: &MarketplaceEntry) -> Result<PathBuf> {
@@ -658,6 +705,7 @@ fn fetch_catalog(store: &PluginStore, source_url: &str) -> Result<FetchedCatalog
         fetched_at: unix_seconds(),
         catalog_sha256,
         catalog_sequence: 0,
+        source_sequences: BTreeMap::new(),
     };
     Ok(FetchedCatalog {
         bytes,
@@ -1023,6 +1071,15 @@ mod tests {
         assert!(valid_store.marketplace().is_ok());
 
         let cached_catalog = valid_store.marketplace_dir().join(CATALOG_FILE);
+        let cached_signature = valid_store.marketplace_dir().join(SIGNATURE_FILE);
+        let signature = std::fs::read(&cached_signature).unwrap();
+        std::fs::remove_file(&cached_signature).unwrap();
+        assert!(
+            valid_store.marketplace().unwrap().remote_source.is_none(),
+            "the unsigned cached catalog must stay hidden"
+        );
+        std::fs::write(&cached_signature, signature).unwrap();
+
         let mut cached_bytes = std::fs::read(&cached_catalog).unwrap();
         cached_bytes.push(b' ');
         std::fs::write(&cached_catalog, cached_bytes).unwrap();
@@ -1049,6 +1106,85 @@ mod tests {
         server.join().unwrap();
         std::fs::remove_dir_all(valid_root).ok();
         std::fs::remove_dir_all(invalid_root).ok();
+    }
+
+    #[test]
+    fn missing_signature_cache_is_hidden_and_repaired_by_sync() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let catalog = serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": 1,
+            "generatedAt": "2026-12-26T00:00:00Z",
+            "sequence": 1,
+            "channel": "stable",
+            "entries": []
+        }))
+        .unwrap();
+        let (root, signature) = sign_catalog(&catalog);
+        let server = std::thread::spawn(move || {
+            for not_modified in [false, true] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_request(&mut stream);
+                assert!(request.starts_with("GET /catalog.json "));
+                if not_modified {
+                    write_response(
+                        &mut stream,
+                        "304 Not Modified",
+                        "application/json",
+                        Some("\"catalog-v1\""),
+                        &[],
+                    );
+                } else {
+                    write_response(
+                        &mut stream,
+                        "200 OK",
+                        "application/json",
+                        Some("\"catalog-v1\""),
+                        &catalog,
+                    );
+                }
+
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_request(&mut stream);
+                assert!(request.starts_with("GET /catalog.json.sig "));
+                write_response(&mut stream, "200 OK", "application/json", None, &signature);
+            }
+        });
+
+        let temp = std::env::temp_dir().join(format!(
+            "steward-marketplace-signature-repair-{}-{}",
+            std::process::id(),
+            crate::unique_suffix()
+        ));
+        std::fs::create_dir_all(&temp).unwrap();
+        let store = PluginStore::open(
+            crate::PluginStoreConfig::new(
+                temp.join("data"),
+                temp.join("data").join("plugins"),
+                Vec::new(),
+            )
+            .with_catalog_trust_roots(vec![root])
+            .with_remote_marketplace_url(Some(format!("http://{address}/catalog.json"))),
+        )
+        .unwrap();
+
+        let first = store.sync_remote_marketplace().unwrap();
+        assert!(first.fetched);
+        assert!(store.marketplace().unwrap().remote_source.is_some());
+        let signature_path = store.marketplace_dir().join(SIGNATURE_FILE);
+        std::fs::remove_file(&signature_path).unwrap();
+        assert!(
+            store.marketplace().unwrap().remote_source.is_none(),
+            "missing signatures must hide cached remote entries"
+        );
+
+        let repaired = store.sync_remote_marketplace().unwrap();
+        assert!(repaired.not_modified);
+        assert!(signature_path.is_file());
+        assert!(store.marketplace().unwrap().remote_source.is_some());
+
+        server.join().unwrap();
+        std::fs::remove_dir_all(temp).ok();
     }
 
     #[test]
@@ -1262,7 +1398,20 @@ mod tests {
                 Vec::new(),
             )
             .with_catalog_trust_roots(Vec::new())
-            .with_remote_marketplace_urls(vec![primary, fallback.clone()]),
+            .with_remote_marketplace_urls(vec![primary.clone(), fallback.clone()]),
+        )
+        .unwrap();
+        let marketplace_dir = store.marketplace_dir();
+        std::fs::create_dir_all(marketplace_dir).unwrap();
+        std::fs::write(
+            marketplace_dir.join(CACHE_METADATA_FILE),
+            serde_json::to_vec(&serde_json::json!({
+                "sourceUrl": primary,
+                "fetchedAt": 1,
+                "catalogSha256": "",
+                "catalogSequence": 9_999u64
+            }))
+            .unwrap(),
         )
         .unwrap();
 
@@ -1278,7 +1427,7 @@ mod tests {
     }
 
     #[test]
-    fn catalog_sequence_cannot_roll_back_across_sources() {
+    fn catalog_sequences_are_scoped_to_their_sources() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let catalog = |sequence| {
@@ -1333,7 +1482,7 @@ mod tests {
         let primary_store = PluginStore::open(
             crate::PluginStoreConfig::new(data_dir.clone(), plugins_dir.clone(), Vec::new())
                 .with_catalog_trust_roots(Vec::new())
-                .with_remote_marketplace_urls(vec![primary]),
+                .with_remote_marketplace_urls(vec![primary.clone()]),
         )
         .unwrap();
         primary_store.sync_remote_marketplace().unwrap();
@@ -1342,11 +1491,19 @@ mod tests {
         let fallback_store = PluginStore::open(
             crate::PluginStoreConfig::new(data_dir, plugins_dir, Vec::new())
                 .with_catalog_trust_roots(Vec::new())
-                .with_remote_marketplace_urls(vec![fallback]),
+                .with_remote_marketplace_urls(vec![fallback.clone()]),
         )
         .unwrap();
-        let error = fallback_store.sync_remote_marketplace().unwrap_err();
-        assert!(format!("{error:#}").contains("older than cached sequence"));
+        let report = fallback_store.sync_remote_marketplace().unwrap();
+        assert_eq!(report.source_url, fallback);
+        assert_eq!(
+            fallback_store.marketplace().unwrap().remote_source,
+            Some(report.source_url)
+        );
+        let metadata = read_metadata(&fallback_store.marketplace_dir().join(CACHE_METADATA_FILE))
+            .expect("fallback metadata");
+        assert_eq!(metadata.source_sequences.get(&primary), Some(&3));
+        assert_eq!(metadata.source_sequences.get(&fallback), Some(&2));
         server.join().unwrap();
         std::fs::remove_dir_all(root).ok();
     }

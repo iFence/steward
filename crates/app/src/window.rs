@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    px, size, App, AppContext, Bounds, Focusable, QuitMode, TitlebarOptions, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    px, rgb, size, App, AppContext, Bounds, Focusable, QuitMode, Styled as _, TitlebarOptions,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
 };
 use gpui_kit::component::Root as KitRoot;
 use nsh_platform_gpui::{App as NshApp, Root};
@@ -166,11 +166,12 @@ pub(crate) fn open_settings_window(
     let i18n = state.borrow().i18n.clone();
     let title = format!("Steward {}", i18n.translate("app-settings"));
     let window_title = title.clone();
-    let bounds = Bounds::centered(None, size(px(760.0), px(560.0)), cx);
+    let bounds = Bounds::centered(None, size(px(940.0), px(660.0)), cx);
+    let use_mica = platform::supports_mica();
     let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(720.0), px(480.0))),
+            window_min_size: Some(size(px(800.0), px(540.0))),
             titlebar: Some(TitlebarOptions {
                 title: Some(title.into()),
                 ..Default::default()
@@ -178,7 +179,11 @@ pub(crate) fn open_settings_window(
             show: true,
             focus: true,
             is_resizable: true,
-            window_background: WindowBackgroundAppearance::Opaque,
+            window_background: if use_mica {
+                WindowBackgroundAppearance::MicaBackdrop
+            } else {
+                WindowBackgroundAppearance::Opaque
+            },
             kind: WindowKind::Normal,
             ..Default::default()
         },
@@ -187,7 +192,14 @@ pub(crate) fn open_settings_window(
             platform::force_dark_titlebar(window);
             let settings =
                 cx.new(|cx| StewardSettings::new(window, cx, services.clone(), i18n.clone()));
-            cx.new(|cx| KitRoot::new(settings, window, cx))
+            cx.new(|cx| {
+                let root = KitRoot::new(settings, window, cx);
+                if use_mica {
+                    root.bg(rgb(0x000000).opacity(0.0))
+                } else {
+                    root
+                }
+            })
         },
     );
     cx.spawn(async move |cx| match opening.await {

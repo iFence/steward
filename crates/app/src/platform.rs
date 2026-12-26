@@ -653,6 +653,36 @@ mod windows {
         }
     }
 
+    /// Windows 11 22H2 introduced `DWMWA_SYSTEMBACKDROP_TYPE`, which GPUI uses
+    /// for native Mica windows. Older systems keep the opaque dark fallback.
+    pub fn supports_mica() -> bool {
+        #[repr(C)]
+        struct OsVersionInfo {
+            size: u32,
+            major: u32,
+            minor: u32,
+            build: u32,
+            platform: u32,
+            service_pack: [u16; 128],
+        }
+
+        #[link(name = "ntdll")]
+        unsafe extern "system" {
+            fn RtlGetVersion(info: *mut OsVersionInfo) -> i32;
+        }
+
+        let mut info = OsVersionInfo {
+            size: std::mem::size_of::<OsVersionInfo>() as u32,
+            major: 0,
+            minor: 0,
+            build: 0,
+            platform: 0,
+            service_pack: [0; 128],
+        };
+        let status = unsafe { RtlGetVersion(&mut info) };
+        status >= 0 && info.major >= 10 && info.build >= 22621
+    }
+
     /// Convert a desired logical client size into the physical window size
     /// including the native non-client frame. The launcher is borderless, but
     /// Windows still frames WS_POPUP windows with a few device pixels; if they
@@ -973,6 +1003,10 @@ mod stub {
     /// Native titlebar dark-mode forcing is Windows-only; other platforms
     /// already follow the app theme.
     pub fn force_dark_titlebar(_window: &Window) {}
+
+    pub fn supports_mica() -> bool {
+        false
+    }
 
     /// Other platforms use GPUI's generic picker.
     pub fn pick_plugin_package(

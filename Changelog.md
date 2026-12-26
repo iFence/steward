@@ -10,6 +10,20 @@ Conventions:
 
 ## Unreleased
 
+- **WinUI 3 Settings redesign**: The Settings window now uses native Windows 11
+  Mica, a 236px WinUI navigation rail with colored icon tiles and selection
+  indicators, page-level headings, independent setting cards, WinUI switches
+  and inputs, and visual accent-color swatches. Existing shortcuts, updates,
+  plugins, and plugin preferences remain in place.
+- **Marketplace signature recovery**: If an older or interrupted refresh leaves
+  the cached remote catalog without its signature, Steward now hides the
+  unverified remote entries instead of exposing a raw file-system error. The
+  next successful refresh downloads and verifies a new catalog/signature pair,
+  while installed plugins remain available. Marketplace errors shown to users
+  no longer direct them to check their network for local cache problems.
+- **Tabbed plugin browser**: The Plugins page now has **All**, **Installed**,
+  and **Not installed** tabs. Marketplace refresh is a compact icon button next
+  to the search field, and installed plugin cards no longer expose rollback.
 - **Independent plugin updates**: Official plugins can now be released and
   updated without waiting for a Steward app release. Settings > Plugins includes
   an opt-in switch for compatible stable official plugins; updates adding new
@@ -35,8 +49,9 @@ Conventions:
 - **Remote catalog CDN failover**: Steward now loads the plugin catalog from
   the Cloudflare-backed `steward.hiaspirin.cc` endpoint first and falls back to
   GitHub Pages when that source is unavailable or stale. Custom ordered mirrors
-  can be configured through `STEWARD_REMOTE_MARKETPLACE_URLS`, while sequence
-  rollback and changed-byte checks remain shared across all mirrors.
+  can be configured through `STEWARD_REMOTE_MARKETPLACE_URLS`, while each source
+  keeps its own sequence rollback and changed-byte checks so incompatible CDN
+  sequences do not disable a valid fallback.
 - **Normal Settings window**: Settings now opens as an ordinary application
   window and clears the launcher's topmost flag when refocused, so switching to
   another application no longer leaves Settings floating above it.

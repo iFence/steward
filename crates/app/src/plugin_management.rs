@@ -212,9 +212,6 @@ impl PluginManagementPort {
                         .update_from_marketplace_request(&request)
                         .map(|operation| Some(operation_message(operation))),
                     Command::Remove(plugin_id) => remove_plugin(&store, &plugin_id),
-                    Command::Rollback(plugin_id) => store
-                        .rollback(&plugin_id, None)
-                        .map(|operation| Some(operation_message(operation))),
                     Command::GrantCapability {
                         plugin_id,
                         capability,
@@ -307,10 +304,6 @@ impl PluginManagementPort {
 
     pub(crate) fn remove(&self, plugin_id: impl Into<String>) {
         self.send(Command::Remove(plugin_id.into()));
-    }
-
-    pub(crate) fn rollback(&self, plugin_id: impl Into<String>) {
-        self.send(Command::Rollback(plugin_id.into()));
     }
 
     pub(crate) fn grant_capability(
@@ -556,6 +549,12 @@ fn publish_snapshot(
     marketplace_refresh: Option<MarketplaceRefreshStatus>,
 ) {
     let catalog = store.catalog();
+    if !catalog.marketplace_errors.is_empty() {
+        tracing::warn!(
+            errors = %catalog.marketplace_errors.join("; "),
+            "plugin marketplace cache could not be verified"
+        );
+    }
     let publishers = publisher_snapshots(store);
     let capabilities = storage
         .map(|storage| capability_snapshots(&catalog, storage))
@@ -609,7 +608,6 @@ enum Command {
     InstallPath(PathBuf),
     Update(MarketplaceRequest),
     Remove(String),
-    Rollback(String),
     GrantCapability {
         plugin_id: String,
         capability: String,

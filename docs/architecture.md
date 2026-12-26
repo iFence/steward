@@ -28,8 +28,9 @@ The product's performance target is:
 
 The launcher uses a dark, blurred Acrylic/vibrancy surface. Its scrim is at
 least 75% opaque so panel text stays legible while some backdrop blur remains,
-and it adapts up to 90% opacity when the sampled backdrop is bright. The
-settings window remains fully opaque.
+and it adapts up to 90% opacity when the sampled backdrop is bright. On Windows
+11 22H2 and newer, Settings uses a native Mica backdrop with translucent WinUI
+cards and a dark silhouette; older systems fall back to an opaque dark surface.
 
 Every launcher result has an icon. Applications, files, and Windows Settings
 use their native Windows shell icons when available. Plugins use the inline SVG
@@ -395,9 +396,11 @@ The marketplace client also supports a static remote `catalog.json`. It caches
 the last valid catalog and HTTP validators, downloads only the selected
 versioned archive, verifies the catalog SHA-256 and size, then performs the same
 NSH trust and policy verification as a local install. Local and remote entries
-are merged without changing launch-time verification. Catalog sequences must
-advance: an older sequence, or changed bytes that reuse the accepted sequence,
-is rejected without replacing the last valid cache. Marketplace requests select
+are merged without changing launch-time verification. Each configured source
+maintains its own monotonic catalog sequence: an older sequence from that
+source, or changed bytes that reuse its accepted sequence, is rejected without
+replacing the last valid cache. Separate sources use independent sequences so a
+valid fallback remains usable during a CDN outage. Marketplace requests select
 a channel and may pin an exact version and build so a listing cannot silently
 resolve to a different release.
 

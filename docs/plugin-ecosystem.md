@@ -214,8 +214,8 @@ Remote refresh:
 - sends `If-None-Match` and `If-Modified-Since` when a previous cache exists;
 - tries each configured source in order and keeps the last valid catalog when
   every source fails;
-- applies sequence rollback and changed-bytes checks across mirrors, not only
-  against the source that last succeeded;
+- keeps a separate sequence high-water mark for each mirror and rejects
+  rollback or changed bytes for that source, including after source failovers;
 - downloads packages only when the user installs or updates;
 - verifies the ZIP SHA-256 and size from the catalog before NSH re-verifies
   signature, trust, manifest/package identity, policy, and capabilities;

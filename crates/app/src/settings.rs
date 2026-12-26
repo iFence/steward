@@ -1,4 +1,4 @@
-//! GPUI Kit settings window.
+//! WinUI-style settings window using GPUI primitives and retained app services.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -9,23 +9,20 @@ use std::{
 use gpui::{
     div, img, px, rgb, Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle,
     FontWeight, Image, ImageFormat, ImageSource, InteractiveElement, IntoElement, Keystroke,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
+    ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    Window,
 };
 use gpui_kit::{
     assets::IconName,
     component::{
         button::{Button, ButtonVariants as _},
         dialog::DialogFooter,
-        group_box::GroupBoxVariant,
         h_flex,
         input::{Input, InputEvent, InputState},
         menu::{DropdownMenu as _, PopupMenuItem},
         scroll::ScrollableElement as _,
-        setting::{RenderOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings},
-        switch::Switch,
         text::TextView,
-        v_flex, ActiveTheme, AxisExt as _, Disableable as _, FocusableExt as _, Icon, Sizable as _,
-        Theme, ThemeMode, WindowExt as _,
+        v_flex, ActiveTheme, Disableable as _, Icon, Theme, ThemeMode, WindowExt as _,
     },
     prelude::FluentBuilder,
 };
@@ -71,12 +68,121 @@ const ACCENTS: [(&str, &str, u32); 5] = [
     ("#e85d75", "settings-theme-rose", 0xe85d75),
 ];
 
+const SETTINGS_ICON_GENERAL: u32 = 0x6ea8ff;
+const SETTINGS_ICON_APPEARANCE: u32 = 0xf08acb;
+const SETTINGS_ICON_HOTKEYS: u32 = 0x5ed6b8;
+const SETTINGS_ICON_PLUGINS: u32 = 0xa98bff;
+const SETTINGS_ICON_ABOUT: u32 = 0xf3a66b;
+
+const SETTINGS_SIDEBAR_WIDTH: f32 = 236.0;
+const SETTINGS_CONTENT_PADDING: f32 = 32.0;
+const SETTINGS_CARD_RADIUS: f32 = 6.0;
+const SETTINGS_CONTROL_RADIUS: f32 = 4.0;
+
 static ABOUT_LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
     Arc::new(Image::from_bytes(
         ImageFormat::Png,
         include_bytes!("../../../assets/steward.png").to_vec(),
     ))
 });
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SettingsPageKind {
+    #[default]
+    General,
+    Appearance,
+    Shortcuts,
+    Plugins,
+    About,
+}
+
+impl SettingsPageKind {
+    const ALL: [Self; 5] = [
+        Self::General,
+        Self::Appearance,
+        Self::Shortcuts,
+        Self::Plugins,
+        Self::About,
+    ];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Appearance => "appearance",
+            Self::Shortcuts => "shortcuts",
+            Self::Plugins => "plugins",
+            Self::About => "about",
+        }
+    }
+
+    fn title_key(self) -> &'static str {
+        match self {
+            Self::General => "settings-general",
+            Self::Appearance => "settings-appearance",
+            Self::Shortcuts => "settings-hotkeys",
+            Self::Plugins => "settings-plugins",
+            Self::About => "settings-about",
+        }
+    }
+
+    fn description_key(self) -> &'static str {
+        match self {
+            Self::General => "settings-general-description",
+            Self::Appearance => "settings-appearance-description",
+            Self::Shortcuts => "settings-hotkeys-description",
+            Self::Plugins => "settings-plugins-description",
+            Self::About => "settings-about-description",
+        }
+    }
+
+    fn icon_data(self) -> &'static [u8] {
+        match self {
+            Self::General => include_bytes!("../../../assets/icons/settings-general.svg"),
+            Self::Appearance => include_bytes!("../../../assets/icons/settings-appearance.svg"),
+            Self::Shortcuts => include_bytes!("../../../assets/icons/settings-hotkeys.svg"),
+            Self::Plugins => include_bytes!("../../../assets/icons/settings-plugins.svg"),
+            Self::About => include_bytes!("../../../assets/icons/settings-about.svg"),
+        }
+    }
+
+    fn icon_color(self) -> u32 {
+        match self {
+            Self::General => SETTINGS_ICON_GENERAL,
+            Self::Appearance => SETTINGS_ICON_APPEARANCE,
+            Self::Shortcuts => SETTINGS_ICON_HOTKEYS,
+            Self::Plugins => SETTINGS_ICON_PLUGINS,
+            Self::About => SETTINGS_ICON_ABOUT,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PluginListTab {
+    #[default]
+    All,
+    Installed,
+    Uninstalled,
+}
+
+impl PluginListTab {
+    const ALL: [Self; 3] = [Self::All, Self::Installed, Self::Uninstalled];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Installed => "installed",
+            Self::Uninstalled => "uninstalled",
+        }
+    }
+
+    fn label_key(self) -> &'static str {
+        match self {
+            Self::All => "settings-plugin-tab-all",
+            Self::Installed => "settings-plugin-tab-installed",
+            Self::Uninstalled => "settings-plugin-tab-uninstalled",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HotkeyField {
@@ -103,216 +209,451 @@ pub(crate) struct StewardSettings {
     /// Installed plugins whose permission details are expanded in Settings.
     expanded_plugin_capabilities: BTreeSet<String>,
     pending_update_dialog: bool,
+    selected_page: SettingsPageKind,
+    plugin_list_tab: PluginListTab,
+    use_mica: bool,
 }
 
-type BoolGetter = Rc<dyn Fn(&App) -> bool>;
-type BoolSetter = Rc<dyn Fn(bool, &mut App)>;
-type SharedStringGetter = Rc<dyn Fn(&App) -> SharedString>;
-type SharedStringSetter = Rc<dyn Fn(SharedString, &mut App)>;
+fn settings_card_fill() -> gpui::Rgba {
+    rgb(0xffffff).opacity(0.05)
+}
 
-fn settings_row(
+fn settings_card_fill_hover() -> gpui::Rgba {
+    rgb(0xffffff).opacity(0.08)
+}
+
+fn settings_card_border() -> gpui::Rgba {
+    rgb(0x000000).opacity(0.22)
+}
+
+fn settings_control_fill() -> gpui::Rgba {
+    rgb(0xffffff).opacity(0.09)
+}
+
+fn settings_control_border() -> gpui::Rgba {
+    rgb(0xffffff).opacity(0.16)
+}
+
+fn settings_plugin_card_fill() -> gpui::Rgba {
+    rgb(0xffffff).opacity(0.075)
+}
+
+fn settings_plugin_card_hover() -> gpui::Rgba {
+    rgb(0xffffff).opacity(0.12)
+}
+
+fn settings_nested_card_fill() -> gpui::Rgba {
+    rgb(0xffffff).opacity(0.045)
+}
+
+fn settings_disabled_foreground() -> gpui::Rgba {
+    rgb(0xffffff).opacity(0.64)
+}
+
+fn settings_card(
+    id: impl Into<gpui::ElementId>,
     title: SharedString,
-    control: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
-) -> SettingItem {
-    let keywords = [title.clone()];
-    SettingItem::render(move |options, window, cx| {
-        let title = div()
-            .min_w_0()
-            .flex_1()
-            .text_size(px(14.0))
-            .child(title.clone());
-        let control = div().flex_shrink_0().child(control(window, cx));
-        let content = if options.layout().is_vertical() {
-            v_flex()
-                .w_full()
-                .items_start()
-                .gap_3()
-                .child(title)
-                .child(control)
-                .into_any_element()
-        } else {
+    description: Option<SharedString>,
+    control: impl IntoElement,
+) -> impl IntoElement {
+    let min_height = if description.is_some() { 64.0 } else { 50.0 };
+    let accessibility_label = description.as_ref().map_or_else(
+        || title.clone(),
+        |description| SharedString::from(format!("{title}: {description}")),
+    );
+    div()
+        .id(id)
+        .w_full()
+        .min_h(px(min_height))
+        .px(px(16.0))
+        .py(px(8.0))
+        .rounded(px(SETTINGS_CARD_RADIUS))
+        .border_1()
+        .border_color(settings_card_border())
+        .bg(settings_card_fill())
+        .role(Role::Group)
+        .aria_label(accessibility_label)
+        .hover(|style| style.bg(settings_card_fill_hover()))
+        .child(
             h_flex()
                 .w_full()
                 .items_center()
                 .justify_between()
                 .gap_6()
-                .child(title)
-                .child(control)
-                .into_any_element()
-        };
-
-        div()
-            .w_full()
-            .min_h(px(32.0))
-            .py_1()
-            .border_b_1()
-            .border_color(cx.theme().border.opacity(0.35))
-            .child(content)
-    })
-    .keywords(keywords)
-}
-
-fn settings_switch_control(
-    id: SharedString,
-    accessibility_label: SharedString,
-    checked: BoolGetter,
-    on_change: BoolSetter,
-) -> impl Fn(&mut Window, &mut App) -> AnyElement {
-    move |_window, cx| {
-        let checked = checked.clone();
-        let on_change = on_change.clone();
-        Switch::new(id.clone())
-            .accessibility_label(accessibility_label.clone())
-            .checked(checked(cx))
-            .focus_ring(false)
-            .on_click(move |checked, _, cx| on_change(*checked, cx))
-            .into_any_element()
-    }
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .flex_1()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .text_size(px(14.0))
+                                .text_color(rgb(palette::FOREGROUND))
+                                .child(title),
+                        )
+                        .when_some(description, |this, description| {
+                            this.child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .line_height(px(16.0))
+                                    .text_color(settings_disabled_foreground())
+                                    .child(description),
+                            )
+                        }),
+                )
+                .child(div().flex_shrink_0().child(control)),
+        )
 }
 
 fn settings_switch(
-    id: SharedString,
+    id: impl Into<gpui::ElementId>,
     accessibility_label: SharedString,
-    checked: impl Fn(&App) -> bool + 'static,
+    checked: bool,
+    accent: u32,
     on_change: impl Fn(bool, &mut App) + 'static,
-    is_dirty: impl Fn(&App) -> bool + 'static,
-    reset: impl Fn(&mut App) + 'static,
-) -> SettingField<SharedString> {
-    let checked = Rc::new(checked);
-    let on_change = Rc::new(on_change);
-    SettingField::render(move |options, _window, cx| {
-        let checked = checked.clone();
-        let on_change = on_change.clone();
-        Switch::new(id.clone())
-            .accessibility_label(accessibility_label.clone())
-            .checked(checked(cx))
-            .disabled(options.is_disabled())
-            .with_size(options.size())
-            .focus_ring(false)
-            .on_click(move |checked, _, cx| on_change(*checked, cx))
-    })
-    .on_reset(move |cx| is_dirty(cx), move |_, cx| reset(cx))
+) -> impl IntoElement {
+    let accent = rgb(accent);
+    div()
+        .id(id)
+        .role(Role::Switch)
+        .aria_label(accessibility_label)
+        .aria_selected(checked)
+        .w(px(40.0))
+        .h(px(20.0))
+        .p(px(3.0))
+        .flex()
+        .items_center()
+        .rounded_full()
+        .border_1()
+        .border_color(if checked {
+            accent
+        } else {
+            rgb(0xffffff).opacity(0.62)
+        })
+        .bg(if checked {
+            accent
+        } else {
+            rgb(0x000000).opacity(0.12)
+        })
+        .when(checked, |this| this.justify_end())
+        .cursor_pointer()
+        .hover(move |style| {
+            style.border_color(if checked {
+                accent
+            } else {
+                rgb(0xffffff).opacity(0.86)
+            })
+        })
+        .on_click(move |_, _, cx| on_change(!checked, cx))
+        .child(div().size(px(12.0)).rounded_full().bg(if checked {
+            rgb(palette::FOREGROUND)
+        } else {
+            rgb(0xffffff).opacity(0.82)
+        }))
 }
 
-fn settings_dropdown_control(
+fn settings_dropdown(
     id: SharedString,
     accessibility_label: SharedString,
     options: Vec<(SharedString, SharedString)>,
-    value: SharedStringGetter,
-    on_change: SharedStringSetter,
+    current: SharedString,
+    on_change: impl Fn(SharedString, &mut App) + 'static,
     width: f32,
-) -> impl Fn(&mut Window, &mut App) -> AnyElement {
-    move |_window, cx| {
-        let current_value = value(cx);
-        let current_label = options
-            .iter()
-            .find(|(option, _)| option == &current_value)
-            .map(|(_, label)| label.clone())
-            .unwrap_or_else(|| current_value.clone());
-        let menu_options = options.clone();
-        let on_change = on_change.clone();
+) -> AnyElement {
+    let current_label = options
+        .iter()
+        .find(|(option, _)| option == &current)
+        .map(|(_, label)| label.clone())
+        .unwrap_or_else(|| current.clone());
+    let menu_options = options;
+    let on_change = Rc::new(on_change);
 
-        Button::new(id.clone())
-            .accessibility_label(format!("{accessibility_label}: {current_label}"))
-            .label(current_label)
-            .dropdown_caret(true)
-            .outline()
-            .w(px(width))
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                menu_options.iter().fold(menu, |menu, (option, label)| {
-                    let on_change = on_change.clone();
-                    let option = option.clone();
-                    let selected = option == current_value;
-                    menu.item(
-                        PopupMenuItem::new(label.clone())
-                            .checked(selected)
-                            .on_click(move |_, _, cx| {
-                                on_change(option.clone(), cx);
-                            }),
-                    )
-                })
+    Button::new(id)
+        .accessibility_label(format!("{accessibility_label}: {current_label}"))
+        .label(current_label)
+        .dropdown_caret(true)
+        .outline()
+        .h(px(32.0))
+        .w(px(width))
+        .bg(settings_control_fill())
+        .border_color(settings_control_border())
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            menu_options.iter().fold(menu, |menu, (option, label)| {
+                let option = option.clone();
+                let selected = option == current;
+                let on_change = on_change.clone();
+                menu.item(
+                    PopupMenuItem::new(label.clone())
+                        .checked(selected)
+                        .on_click(move |_, _, cx| {
+                            on_change(option.clone(), cx);
+                        }),
+                )
             })
-            .into_any_element()
-    }
+        })
+        .into_any_element()
 }
 
+fn accent_swatches(
+    current: &str,
+    view: Entity<StewardSettings>,
+    i18n: Rc<Localization>,
+) -> Vec<AnyElement> {
+    ACCENTS
+        .iter()
+        .map(|(value, name, color)| {
+            let selected = current.eq_ignore_ascii_case(value);
+            let label = SharedString::from(i18n.translate(name));
+            let clicked_value = (*value).to_string();
+            let clicked_view = view.clone();
+            let swatch = div()
+                .size(px(20.0))
+                .rounded(px(4.0))
+                .bg(rgb(*color))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(selected, |this| {
+                    this.child(
+                        Icon::new(IconName::Check)
+                            .size_4()
+                            .text_color(rgb(palette::FOREGROUND)),
+                    )
+                });
+
+            Button::new(SharedString::from(format!(
+                "settings-accent-{}",
+                value.trim_start_matches('#')
+            )))
+            .accessibility_label(label.clone())
+            .aria_selected(selected)
+            .ghost()
+            .w(px(132.0))
+            .h(px(44.0))
+            .justify_start()
+            .rounded(px(SETTINGS_CONTROL_RADIUS))
+            .border_1()
+            .border_color(if selected {
+                rgb(*color)
+            } else {
+                settings_control_border()
+            })
+            .bg(if selected {
+                rgb(0xffffff).opacity(0.09)
+            } else {
+                settings_control_fill()
+            })
+            .on_click(move |_, _, cx| {
+                let accent = clicked_value.clone();
+                clicked_view.update(cx, |settings, cx| settings.select_accent(accent, cx));
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_3()
+                    .child(swatch)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if selected {
+                                rgb(palette::FOREGROUND)
+                            } else {
+                                settings_disabled_foreground()
+                            })
+                            .child(label),
+                    ),
+            )
+            .into_any_element()
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn settings_hotkey_control(
     id: &'static str,
     field: HotkeyField,
+    value: SharedString,
+    recording: bool,
+    status: SharedString,
+    accent: u32,
     view: Entity<StewardSettings>,
     focus: FocusHandle,
-    recording_label: SharedString,
-) -> impl Fn(&RenderOptions, &mut Window, &mut App) -> AnyElement + 'static {
-    move |_options, window, cx| {
-        let (recording, value, status) = {
-            let settings = view.read(cx);
-            let recording = settings.recording_hotkey == Some(field) && focus.is_focused(window);
-            let value = if recording {
-                recording_label.clone()
-            } else {
-                SharedString::from(hotkey_display(match field {
-                    HotkeyField::Summon => &settings.summon_hotkey,
-                    HotkeyField::Settings => &settings.settings_hotkey,
-                }))
-            };
-            let status = match field {
-                HotkeyField::Summon => settings.summon_hotkey_status.clone(),
-                HotkeyField::Settings => settings.settings_hotkey_status.clone(),
-            };
-            (recording, value, status)
-        };
-        let click_focus = focus.clone();
-        let click_view = view.clone();
-        let key_view = view.clone();
-        v_flex()
-            .gap_1()
-            .child(
+) -> AnyElement {
+    let click_focus = focus.clone();
+    let click_view = view.clone();
+    let key_view = view;
+    v_flex()
+        .gap_1()
+        .child(
+            div()
+                .id(id)
+                .h(px(32.0))
+                .w(px(200.0))
+                .px(px(12.0))
+                .flex()
+                .items_center()
+                .rounded(px(SETTINGS_CONTROL_RADIUS))
+                .border_1()
+                .border_color(if recording {
+                    rgb(accent)
+                } else {
+                    settings_control_border()
+                })
+                .bg(settings_control_fill())
+                .text_size(px(13.0))
+                .text_color(rgb(palette::FOREGROUND))
+                .track_focus(&focus)
+                .tab_index(0)
+                .cursor_pointer()
+                .on_click(move |_, window, cx| {
+                    click_focus.focus(window, cx);
+                    click_view.update(cx, |settings, cx| {
+                        settings.begin_hotkey_recording(field, cx);
+                    });
+                })
+                .on_key_down(move |event, _, cx| {
+                    if event.is_held {
+                        return;
+                    }
+                    key_view.update(cx, |settings, cx| {
+                        settings.record_hotkey(field, &event.keystroke, cx);
+                    });
+                })
+                .child(value),
+        )
+        .when(!status.is_empty(), |this| {
+            this.child(
                 div()
-                    .id(id)
-                    .h(px(34.0))
-                    .w(px(220.0))
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(if recording {
-                        cx.theme().ring
-                    } else {
-                        cx.theme().border
-                    })
-                    .bg(cx.theme().muted)
-                    .text_sm()
-                    .text_color(cx.theme().foreground)
-                    .track_focus(&focus)
-                    .tab_index(0)
-                    .cursor_pointer()
-                    .on_click(move |_, window, cx| {
-                        click_focus.focus(window, cx);
-                        click_view.update(cx, |settings, cx| {
-                            settings.begin_hotkey_recording(field, cx);
-                        });
-                    })
-                    .on_key_down(move |event, _, cx| {
-                        if event.is_held {
-                            return;
-                        }
-                        key_view.update(cx, |settings, cx| {
-                            settings.record_hotkey(field, &event.keystroke, cx);
-                        });
-                    })
-                    .child(value),
+                    .text_size(px(12.0))
+                    .text_color(settings_disabled_foreground())
+                    .child(status),
             )
-            .when(!status.is_empty(), |this| {
-                this.child(
+        })
+        .into_any_element()
+}
+
+fn render_settings_sidebar(
+    selected: SettingsPageKind,
+    accent: u32,
+    view: Entity<StewardSettings>,
+    i18n: Rc<Localization>,
+) -> AnyElement {
+    let nav_items = SettingsPageKind::ALL.into_iter().map(|page| {
+        let is_selected = selected == page;
+        let clicked_view = view.clone();
+        let label = SharedString::from(i18n.translate(page.title_key()));
+        let accessibility_label = label.clone();
+        Button::new(SharedString::from(format!("settings-nav-{}", page.id())))
+            .accessibility_label(accessibility_label)
+            .aria_selected(is_selected)
+            .ghost()
+            .w(px(SETTINGS_SIDEBAR_WIDTH - 16.0))
+            .h(px(36.0))
+            .mx(px(8.0))
+            .rounded(px(SETTINGS_CONTROL_RADIUS))
+            .p(px(0.0))
+            .justify_start()
+            .when(is_selected, |this| this.bg(rgb(0xffffff).opacity(0.06)))
+            .on_click(move |_, _, cx| {
+                clicked_view.update(cx, |settings, cx| {
+                    if settings.selected_page != page {
+                        settings.selected_page = page;
+                        cx.notify();
+                    }
+                });
+            })
+            .child(
+                h_flex()
+                    .h_full()
+                    .items_center()
+                    .child(
+                        div()
+                            .w(px(3.0))
+                            .h(px(16.0))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(if is_selected {
+                                rgb(accent)
+                            } else {
+                                rgb(accent).opacity(0.0)
+                            }),
+                    )
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .flex_1()
+                            .h_full()
+                            .items_center()
+                            .pl(px(11.0))
+                            .gap(px(14.0))
+                            .child(
+                                div()
+                                    .size(px(16.0))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(4.0))
+                                    .bg(rgb(page.icon_color()))
+                                    .child(
+                                        Icon::default()
+                                            .data(page.icon_data())
+                                            .size(px(11.0))
+                                            .text_color(rgb(palette::FOREGROUND)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .truncate()
+                                    .text_size(px(14.0))
+                                    .text_color(rgb(palette::FOREGROUND))
+                                    .child(label),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    });
+
+    v_flex()
+        .w(px(SETTINGS_SIDEBAR_WIDTH))
+        .h_full()
+        .flex_shrink_0()
+        .overflow_hidden()
+        .pt(px(18.0))
+        .child(
+            v_flex()
+                .pl(px(56.0))
+                .gap(px(1.0))
+                .child(
+                    div()
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child("Steward"),
+                )
+                .child(
                     div()
                         .text_size(px(12.0))
-                        .text_color(cx.theme().muted_foreground)
-                        .child(status),
-                )
-            })
-            .into_any_element()
-    }
+                        .text_color(settings_disabled_foreground())
+                        .child(i18n.translate("app-settings")),
+                ),
+        )
+        .child(
+            div()
+                .id("settings-nav-scroll")
+                .flex_1()
+                .min_h_0()
+                .mt(px(28.0))
+                .overflow_y_scrollbar()
+                .child(v_flex().w_full().gap(px(4.0)).children(nav_items)),
+        )
+        .into_any_element()
 }
 
 impl StewardSettings {
@@ -357,6 +698,9 @@ impl StewardSettings {
             _plugin_search_subscription,
             expanded_plugin_capabilities: BTreeSet::new(),
             pending_update_dialog: false,
+            selected_page: SettingsPageKind::General,
+            plugin_list_tab: PluginListTab::All,
+            use_mica: crate::platform::supports_mica(),
         }
     }
 
@@ -488,290 +832,619 @@ impl StewardSettings {
     }
 }
 
+fn render_general_page(
+    settings: &StewardSettings,
+    view: Entity<StewardSettings>,
+    services: Arc<AppServices>,
+    accent: u32,
+) -> AnyElement {
+    let i18n = settings.i18n.clone();
+    let language_title = SharedString::from(i18n.translate("settings-language"));
+    let language_options = LANGUAGES
+        .iter()
+        .map(|(code, name)| (SharedString::from(*code), SharedString::from(*name)))
+        .collect::<Vec<_>>();
+    let language_view = view.clone();
+    let language_control = settings_dropdown(
+        SharedString::from("settings-language-dropdown"),
+        language_title.clone(),
+        language_options,
+        SharedString::from(settings.language.clone()),
+        move |value, cx| {
+            let language = value.to_string();
+            language_view.update(cx, |settings, cx| {
+                settings.select_language(language, cx);
+            });
+        },
+        150.0,
+    );
+    let language_card = settings_card(
+        "settings-language-row",
+        language_title,
+        Some(SharedString::from(
+            i18n.translate("settings-language-description"),
+        )),
+        language_control,
+    );
+
+    let autostart_title = SharedString::from(i18n.translate("settings-launch-at-startup"));
+    let autostart_view = view.clone();
+    let autostart_services = services.clone();
+    let autostart_control = settings_switch(
+        "settings-autostart-switch",
+        autostart_title.clone(),
+        settings.autostart,
+        accent,
+        move |enabled, cx| {
+            autostart_services.send_window_command(WindowCommand::SetAutostart(enabled));
+            autostart_view.update(cx, |settings, cx| {
+                settings.autostart = enabled;
+                cx.notify();
+            });
+        },
+    );
+    let autostart_card = settings_card(
+        "settings-autostart-row",
+        autostart_title,
+        Some(SharedString::from(
+            i18n.translate("settings-launch-at-startup-description"),
+        )),
+        autostart_control,
+    );
+
+    let updates_title = SharedString::from(i18n.translate("settings-update-check-on-startup"));
+    let updates_view = view;
+    let updates_services = services;
+    let updates_control = settings_switch(
+        "settings-update-switch",
+        updates_title.clone(),
+        settings.check_updates_on_startup,
+        accent,
+        move |enabled, cx| {
+            updates_services.send_window_command(WindowCommand::SetCheckUpdatesOnStartup(enabled));
+            updates_view.update(cx, |settings, cx| {
+                settings.check_updates_on_startup = enabled;
+                cx.notify();
+            });
+        },
+    );
+    let updates_card = settings_card(
+        "settings-updates-row",
+        updates_title,
+        Some(SharedString::from(
+            i18n.translate("settings-update-check-on-startup-description"),
+        )),
+        updates_control,
+    );
+
+    v_flex()
+        .w_full()
+        .gap(px(18.0))
+        .child(
+            v_flex()
+                .w_full()
+                .gap(px(4.0))
+                .child(language_card)
+                .child(autostart_card)
+                .child(updates_card),
+        )
+        .into_any_element()
+}
+
+fn render_appearance_page(settings: &StewardSettings, view: Entity<StewardSettings>) -> AnyElement {
+    let i18n = settings.i18n.clone();
+    let swatches = accent_swatches(&settings.accent, view, i18n.clone());
+    v_flex()
+        .w_full()
+        .rounded(px(SETTINGS_CARD_RADIUS))
+        .border_1()
+        .border_color(settings_card_border())
+        .bg(settings_card_fill())
+        .p(px(16.0))
+        .gap(px(14.0))
+        .child(
+            v_flex()
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(i18n.translate("settings-accent-color")),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(settings_disabled_foreground())
+                        .child(i18n.translate("settings-accent-color-description")),
+                ),
+        )
+        .child(
+            h_flex()
+                .id("settings-accent-picker")
+                .w_full()
+                .flex_wrap()
+                .gap(px(10.0))
+                .children(swatches),
+        )
+        .into_any_element()
+}
+
+fn render_shortcuts_page(
+    settings: &StewardSettings,
+    window: &Window,
+    view: Entity<StewardSettings>,
+    accent: u32,
+) -> AnyElement {
+    let i18n = settings.i18n.clone();
+    let recording_label = SharedString::from(i18n.translate("settings-hotkey-recording"));
+    let summon_title = SharedString::from(i18n.translate("settings-global-hotkey"));
+    let summon_recording = settings.recording_hotkey == Some(HotkeyField::Summon)
+        && settings.summon_hotkey_focus.is_focused(window);
+    let summon_value = if summon_recording {
+        recording_label.clone()
+    } else {
+        SharedString::from(hotkey_display(&settings.summon_hotkey))
+    };
+    let summon_control = settings_hotkey_control(
+        "summon-hotkey-recorder",
+        HotkeyField::Summon,
+        summon_value,
+        summon_recording,
+        settings.summon_hotkey_status.clone(),
+        accent,
+        view.clone(),
+        settings.summon_hotkey_focus.clone(),
+    );
+    let summon_card = settings_card(
+        "settings-summon-hotkey-row",
+        summon_title,
+        Some(SharedString::from(
+            i18n.translate("settings-global-hotkey-description"),
+        )),
+        summon_control,
+    );
+
+    let settings_title = SharedString::from(i18n.translate("settings-settings-hotkey"));
+    let settings_recording = settings.recording_hotkey == Some(HotkeyField::Settings)
+        && settings.settings_hotkey_focus.is_focused(window);
+    let settings_value = if settings_recording {
+        recording_label
+    } else {
+        SharedString::from(hotkey_display(&settings.settings_hotkey))
+    };
+    let settings_control = settings_hotkey_control(
+        "settings-hotkey-recorder",
+        HotkeyField::Settings,
+        settings_value,
+        settings_recording,
+        settings.settings_hotkey_status.clone(),
+        accent,
+        view,
+        settings.settings_hotkey_focus.clone(),
+    );
+    let settings_card = settings_card(
+        "settings-open-hotkey-row",
+        settings_title,
+        Some(SharedString::from(
+            i18n.translate("settings-settings-hotkey-description"),
+        )),
+        settings_control,
+    );
+
+    v_flex()
+        .w_full()
+        .gap(px(4.0))
+        .child(summon_card)
+        .child(settings_card)
+        .into_any_element()
+}
+
+fn render_plugins_page(
+    settings: &StewardSettings,
+    window: &mut Window,
+    cx: &mut Context<StewardSettings>,
+    view: Entity<StewardSettings>,
+) -> AnyElement {
+    let services = settings.services.clone();
+    let port = services.plugin_management();
+    let snapshot = port.snapshot();
+    let developer_diagnostics = services.developer_diagnostics();
+    let developer_mode = developer_diagnostics.is_enabled();
+    let i18n = settings.i18n.clone();
+    let busy = snapshot.busy;
+    let query = settings
+        .plugin_search
+        .read(cx)
+        .value()
+        .trim()
+        .to_lowercase();
+    let accent = parse_hex_color(&settings.accent).unwrap_or(palette::ACCENT);
+    let active_tab = settings.plugin_list_tab;
+
+    let refresh_label = SharedString::from(i18n.translate("settings-plugin-sync-marketplace"));
+    let refresh_port = port.clone();
+    let search = h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            div()
+                .min_w(px(0.0))
+                .flex_1()
+                .on_mouse_down_out(|_, window, cx| window.blur(cx))
+                .child(
+                    Input::new(&settings.plugin_search)
+                        .id("plugins-search")
+                        .prefix(
+                            Icon::new(IconName::Search)
+                                .size(px(16.0))
+                                .text_color(cx.theme().muted_foreground),
+                        )
+                        .cleanable(true)
+                        .w_full(),
+                ),
+        )
+        .child(
+            Button::new("plugin-marketplace-refresh")
+                .accessibility_label(refresh_label.clone())
+                .tooltip(refresh_label)
+                .icon(IconName::RefreshCw)
+                .ghost()
+                .compact()
+                .disabled(busy)
+                .loading(busy)
+                .on_click(move |_, _, _| refresh_port.sync_marketplace()),
+        );
+
+    let mut controls = v_flex()
+        .w_full()
+        .gap(px(12.0))
+        .rounded(px(SETTINGS_CARD_RADIUS))
+        .border_1()
+        .border_color(settings_card_border())
+        .bg(settings_card_fill())
+        .p(px(12.0))
+        .child(search);
+
+    if developer_mode {
+        let install_zip_port = port.clone();
+        let install_directory_port = port.clone();
+        let install_zip_title = i18n.translate("settings-plugin-install-package");
+        let install_directory_title = install_zip_title.clone();
+        controls = controls.child(
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    Button::new("plugin-install-zip")
+                        .label(i18n.translate("settings-plugin-install-zip"))
+                        .outline()
+                        .compact()
+                        .disabled(busy)
+                        .on_click(move |_, window, cx| {
+                            prompt_for_plugin_package(
+                                window,
+                                cx,
+                                install_zip_port.clone(),
+                                true,
+                                install_zip_title.clone(),
+                            );
+                        }),
+                )
+                .child(
+                    Button::new("plugin-install-directory")
+                        .label(i18n.translate("settings-plugin-install-directory"))
+                        .outline()
+                        .compact()
+                        .disabled(busy)
+                        .on_click(move |_, window, cx| {
+                            prompt_for_plugin_package(
+                                window,
+                                cx,
+                                install_directory_port.clone(),
+                                false,
+                                install_directory_title.clone(),
+                            );
+                        }),
+                ),
+        );
+    }
+
+    let tabs = PluginListTab::ALL.into_iter().map(|tab| {
+        let selected = active_tab == tab;
+        let clicked_view = view.clone();
+        let button = Button::new(format!("plugin-list-tab-{}", tab.id()))
+            .label(i18n.translate(tab.label_key()))
+            .aria_selected(selected)
+            .compact()
+            .on_click(move |_, _, cx| {
+                clicked_view.update(cx, |settings, cx| {
+                    if settings.plugin_list_tab != tab {
+                        settings.plugin_list_tab = tab;
+                        cx.notify();
+                    }
+                });
+            });
+        if selected {
+            button.primary()
+        } else {
+            button.ghost()
+        }
+        .into_any_element()
+    });
+    controls = controls.child(
+        h_flex()
+            .w_full()
+            .gap(px(4.0))
+            .p(px(3.0))
+            .rounded(px(SETTINGS_CONTROL_RADIUS))
+            .bg(settings_control_fill())
+            .children(tabs),
+    );
+
+    let mut body = v_flex().w_full().gap(px(18.0)).child(controls);
+
+    if let Some(status) = snapshot.marketplace_refresh {
+        let message_id =
+            match status {
+                MarketplaceRefreshStatus::Updated => "settings-plugin-marketplace-updated",
+                MarketplaceRefreshStatus::UpToDate => "settings-plugin-marketplace-current",
+                MarketplaceRefreshStatus::Unavailable => {
+                    if snapshot.catalog.marketplace.entries.iter().any(|entry| {
+                        entry.source == steward_plugin_store::MarketplaceSource::Remote
+                    }) {
+                        "settings-plugin-marketplace-offline-saved"
+                    } else {
+                        "settings-plugin-marketplace-offline"
+                    }
+                }
+            };
+        body = body.child(
+            div()
+                .text_size(px(12.0))
+                .text_color(if status == MarketplaceRefreshStatus::Updated {
+                    rgb(accent).into()
+                } else {
+                    cx.theme().muted_foreground
+                })
+                .child(i18n.translate(message_id)),
+        );
+    }
+    if let Some(message) = &snapshot.message {
+        body = body.child(
+            div()
+                .text_size(px(12.0))
+                .text_color(rgb(accent))
+                .child(message.clone()),
+        );
+    }
+    if let Some(error) = &snapshot.error {
+        body = body.child(
+            div()
+                .text_size(px(12.0))
+                .text_color(cx.theme().danger)
+                .child(error.clone()),
+        );
+    }
+    if !snapshot.catalog.marketplace_errors.is_empty() {
+        body = body.child(
+            div()
+                .text_size(px(12.0))
+                .text_color(cx.theme().danger)
+                .child(i18n.translate("settings-plugin-marketplace-cache-invalid")),
+        );
+        if developer_mode {
+            for error in &snapshot.catalog.marketplace_errors {
+                body = body.child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(error.clone()),
+                );
+            }
+        }
+    }
+    if let Some(revocations) = &snapshot.catalog.revocations {
+        body = body.child(
+            div()
+                .text_size(px(12.0))
+                .text_color(cx.theme().muted_foreground)
+                .child(format!(
+                    "{} {}",
+                    i18n.translate("settings-plugin-revocations"),
+                    revocations.sequence
+                )),
+        );
+    }
+
+    if active_tab != PluginListTab::Uninstalled {
+        let installed = div()
+            .w_full()
+            .rounded(px(SETTINGS_CARD_RADIUS))
+            .border_1()
+            .border_color(settings_card_border())
+            .bg(settings_card_fill())
+            .p(px(16.0))
+            .child(render_plugins(
+                port.clone(),
+                snapshot.clone(),
+                developer_diagnostics.clone(),
+                i18n.clone(),
+                &query,
+                settings.expanded_plugin_capabilities.clone(),
+                view.clone(),
+                accent,
+                cx,
+            ));
+        body = body.child(installed).children(render_plugin_preferences(
+            port.clone(),
+            &snapshot,
+            &settings.i18n,
+            &settings.language,
+            accent,
+            view,
+            window,
+            cx,
+        ));
+    }
+
+    if active_tab != PluginListTab::Installed {
+        body = body.child(
+            div()
+                .w_full()
+                .rounded(px(SETTINGS_CARD_RADIUS))
+                .border_1()
+                .border_color(settings_card_border())
+                .bg(settings_card_fill())
+                .p(px(16.0))
+                .child(render_marketplace(
+                    port,
+                    &snapshot,
+                    &i18n,
+                    &query,
+                    busy,
+                    developer_mode,
+                    cx,
+                )),
+        );
+    }
+
+    body.into_any_element()
+}
+
 impl Render for StewardSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.open_pending_update_dialog(window, cx);
         window.set_window_title(&format!("Steward {}", self.i18n.translate("app-settings")));
         let view = cx.entity();
-        let services = self.services.clone();
-        let language_options = LANGUAGES
-            .iter()
-            .map(|(code, name)| (SharedString::from(*code), SharedString::from(*name)))
-            .collect::<Vec<_>>();
-        let accent_options = ACCENTS
-            .iter()
-            .map(|(value, name, _)| {
-                (
-                    SharedString::from(*value),
-                    SharedString::from(self.i18n.translate(name)),
-                )
-            })
-            .collect::<Vec<_>>();
+        let accent = parse_hex_color(&self.accent).unwrap_or(palette::ACCENT);
+        let content_width = window.viewport_size().width
+            - px(SETTINGS_SIDEBAR_WIDTH + SETTINGS_CONTENT_PADDING * 2.0);
+        let page = self.selected_page;
+        let body = match page {
+            SettingsPageKind::General => {
+                render_general_page(self, view.clone(), self.services.clone(), accent)
+            }
+            SettingsPageKind::Appearance => render_appearance_page(self, view.clone()),
+            SettingsPageKind::Shortcuts => {
+                render_shortcuts_page(self, window, view.clone(), accent)
+            }
+            SettingsPageKind::Plugins => render_plugins_page(self, window, cx, view.clone()),
+            SettingsPageKind::About => {
+                render_about_updates(self.services.clone(), self.i18n.clone(), view.clone(), cx)
+                    .into_any_element()
+            }
+        };
 
-        let language_value_view = view.clone();
-        let language_set_view = view.clone();
-        let language_dirty_view = view.clone();
-        let language_reset_view = view.clone();
-        let autostart_checked_view = view.clone();
-        let autostart_set_view = view.clone();
-        let autostart_services = services.clone();
-        let autostart_dirty = view.clone();
-        let autostart_reset_view = view.clone();
-        let autostart_reset_services = services.clone();
-        let updates_checked_view = view.clone();
-        let updates_set_view = view.clone();
-        let updates_services = services.clone();
-        let updates_dirty = view.clone();
-        let updates_reset_view = view.clone();
-        let updates_reset_services = services.clone();
-        let accent_value = view.clone();
-        let accent_set = view.clone();
-        let summon_hotkey_view = view.clone();
-        let settings_hotkey_view = view.clone();
-        let language_title = SharedString::from(self.i18n.translate("settings-language"));
-        let autostart_title = SharedString::from(self.i18n.translate("settings-launch-at-startup"));
-        let updates_title =
-            SharedString::from(self.i18n.translate("settings-update-check-on-startup"));
-        let summon_hotkey_title = SharedString::from(self.i18n.translate("settings-global-hotkey"));
-        let settings_hotkey_title =
-            SharedString::from(self.i18n.translate("settings-settings-hotkey"));
-        let language_value: SharedStringGetter =
-            Rc::new(move |cx| SharedString::from(language_value_view.read(cx).language.clone()));
-        let language_set: SharedStringSetter = Rc::new(move |value, cx| {
-            let language = value.to_string();
-            language_set_view.update(cx, |settings, cx| {
-                settings.select_language(language, cx);
-            });
-        });
-        let autostart_checked: BoolGetter =
-            Rc::new(move |cx| autostart_checked_view.read(cx).autostart);
-        let autostart_set: BoolSetter = Rc::new(move |enabled, cx| {
-            autostart_services.send_window_command(WindowCommand::SetAutostart(enabled));
-            autostart_set_view.update(cx, |settings, cx| {
-                settings.autostart = enabled;
-                cx.notify();
-            });
-        });
-        let updates_checked: BoolGetter =
-            Rc::new(move |cx| updates_checked_view.read(cx).check_updates_on_startup);
-        let updates_set: BoolSetter = Rc::new(move |enabled, cx| {
-            updates_services.send_window_command(WindowCommand::SetCheckUpdatesOnStartup(enabled));
-            updates_set_view.update(cx, |settings, cx| {
-                settings.check_updates_on_startup = enabled;
-                cx.notify();
-            });
-        });
-        let hotkey_recording_label =
-            SharedString::from(self.i18n.translate("settings-hotkey-recording"));
-        let plugin_port = services.plugin_management();
-        let plugin_snapshot = plugin_port.snapshot();
-        let developer_diagnostics = services.developer_diagnostics();
-        let plugin_i18n = self.i18n.clone();
-        let plugin_search = self.plugin_search.clone();
-        let plugin_preference_groups = render_plugin_preferences(
-            plugin_port.clone(),
-            &plugin_snapshot,
-            &self.i18n,
-            &self.language,
-        );
-        Settings::new(SharedString::from(format!(
-            "steward-settings-{}",
-            self.language
-        )))
-        .sidebar_width(px(190.0))
-        .sidebar_size_range(px(160.0)..px(260.0))
-        .pages(vec![
-            SettingPage::new(self.i18n.translate("settings-general"))
-                .default_open(true)
-                .icon(Icon::new(IconName::Settings2))
-                .group(
-                    SettingGroup::new()
-                        .variant(GroupBoxVariant::Normal)
-                        .item(
-                            settings_row(
-                                language_title.clone(),
-                                settings_dropdown_control(
-                                    "settings-language-dropdown".into(),
-                                    language_title.clone(),
-                                    language_options,
-                                    language_value,
-                                    language_set,
-                                    132.0,
-                                ),
-                            )
-                            .on_reset(
-                                move |cx| language_dirty_view.read(cx).language != "en",
-                                move |_, cx| {
-                                    language_reset_view.update(cx, |settings, cx| {
-                                        settings.select_language("en".into(), cx);
-                                    });
-                                },
+        h_flex()
+            .size_full()
+            .when(!self.use_mica, |this| {
+                this.bg(rgb(palette::SETTINGS_BACKGROUND))
+            })
+            .child(render_settings_sidebar(
+                page,
+                accent,
+                view,
+                self.i18n.clone(),
+            ))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .pt(px(26.0))
+                    .child(
+                        div()
+                            .pl(px(SETTINGS_CONTENT_PADDING))
+                            .h(px(38.0))
+                            .line_height(px(38.0))
+                            .text_size(px(28.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.i18n.translate(page.title_key())),
+                    )
+                    .child(
+                        div()
+                            .pl(px(SETTINGS_CONTENT_PADDING))
+                            .h(px(20.0))
+                            .text_size(px(13.0))
+                            .text_color(settings_disabled_foreground())
+                            .truncate()
+                            .child(self.i18n.translate(page.description_key())),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("settings-page-{}", page.id())))
+                            .flex_1()
+                            .min_h_0()
+                            .mt(px(20.0))
+                            .overflow_y_scrollbar()
+                            .child(
+                                v_flex()
+                                    .w(content_width)
+                                    .ml(px(SETTINGS_CONTENT_PADDING))
+                                    .pb(px(32.0))
+                                    .child(body),
                             ),
-                        )
-                        .item(
-                            settings_row(
-                                autostart_title.clone(),
-                                settings_switch_control(
-                                    "settings-autostart-switch".into(),
-                                    autostart_title.clone(),
-                                    autostart_checked,
-                                    autostart_set,
-                                ),
-                            )
-                            .on_reset(
-                                move |cx| autostart_dirty.read(cx).autostart,
-                                move |_, cx| {
-                                    if autostart_reset_view.read(cx).autostart {
-                                        autostart_reset_services.send_window_command(
-                                            WindowCommand::SetAutostart(false),
-                                        );
-                                        autostart_reset_view.update(cx, |settings, cx| {
-                                            settings.autostart = false;
-                                            cx.notify();
-                                        });
-                                    }
-                                },
-                            ),
-                        )
-                        .item(
-                            settings_row(
-                                updates_title.clone(),
-                                settings_switch_control(
-                                    "settings-update-switch".into(),
-                                    updates_title.clone(),
-                                    updates_checked,
-                                    updates_set,
-                                ),
-                            )
-                            .on_reset(
-                                move |cx| !updates_dirty.read(cx).check_updates_on_startup,
-                                move |_, cx| {
-                                    if !updates_reset_view.read(cx).check_updates_on_startup {
-                                        updates_reset_services.send_window_command(
-                                            WindowCommand::SetCheckUpdatesOnStartup(true),
-                                        );
-                                        updates_reset_view.update(cx, |settings, cx| {
-                                            settings.check_updates_on_startup = true;
-                                            cx.notify();
-                                        });
-                                    }
-                                },
-                            ),
-                        ),
-                ),
-            SettingPage::new(self.i18n.translate("settings-appearance"))
-                .icon(Icon::new(IconName::Palette))
-                .group(
-                    SettingGroup::new().item(SettingItem::new(
-                        self.i18n.translate("settings-accent-color"),
-                        SettingField::dropdown(
-                            accent_options,
-                            move |cx| SharedString::from(accent_value.read(cx).accent.clone()),
-                            move |value, cx| {
-                                let accent = value.to_string();
-                                accent_set.update(cx, |settings, cx| {
-                                    settings.select_accent(accent, cx);
-                                });
-                            },
-                        )
-                        .default_value(SharedString::from("#863bff")),
-                    )),
-                ),
-            SettingPage::new(self.i18n.translate("settings-hotkeys"))
-                .icon(Icon::default().data(include_bytes!("../../../assets/icons/keyboard.svg")))
-                .group(
-                    SettingGroup::new()
-                        .variant(GroupBoxVariant::Normal)
-                        .item(SettingItem::new(
-                            summon_hotkey_title,
-                            SettingField::render(settings_hotkey_control(
-                                "summon-hotkey-recorder",
-                                HotkeyField::Summon,
-                                summon_hotkey_view,
-                                self.summon_hotkey_focus.clone(),
-                                hotkey_recording_label.clone(),
-                            )),
-                        ))
-                        .item(SettingItem::new(
-                            settings_hotkey_title,
-                            SettingField::render(settings_hotkey_control(
-                                "settings-hotkey-recorder",
-                                HotkeyField::Settings,
-                                settings_hotkey_view,
-                                self.settings_hotkey_focus.clone(),
-                                hotkey_recording_label,
-                            )),
-                        )),
-                ),
-            SettingPage::new(self.i18n.translate("settings-plugins"))
-                .icon(Icon::new(IconName::Puzzle))
-                .description(self.i18n.translate("settings-plugins-description"))
-                .group(SettingGroup::new().item(SettingItem::render({
-                    let port = plugin_port.clone();
-                    let snapshot = plugin_snapshot.clone();
-                    let developer_diagnostics = developer_diagnostics.clone();
-                    let i18n = plugin_i18n.clone();
-                    let plugin_search = plugin_search.clone();
-                    let plugin_settings = view.clone();
-                    move |_options, _window, cx| {
-                        render_plugins(
-                            port.clone(),
-                            snapshot.clone(),
-                            developer_diagnostics.clone(),
-                            i18n.clone(),
-                            &plugin_search,
-                            &plugin_settings,
-                            cx,
-                        )
-                    }
-                })))
-                .groups(plugin_preference_groups)
-                .group(SettingGroup::new().item(SettingItem::render({
-                    let port = plugin_port;
-                    let snapshot = plugin_snapshot;
-                    let i18n = plugin_i18n;
-                    let plugin_search = plugin_search;
-                    move |_options, _window, cx| {
-                        let query = plugin_search.read(cx).value().trim().to_lowercase();
-                        render_marketplace(
-                            port.clone(),
-                            &snapshot,
-                            &i18n,
-                            &query,
-                            snapshot.busy,
-                            developer_diagnostics.is_enabled(),
-                            cx,
-                        )
-                    }
-                }))),
-            SettingPage::new(self.i18n.translate("settings-about"))
-                .resettable(false)
-                .icon(Icon::new(IconName::Info))
-                .group(SettingGroup::new().variant(GroupBoxVariant::Normal).item(
-                    SettingItem::render({
-                        let services = services.clone();
-                        let i18n = self.i18n.clone();
-                        let settings = view.clone();
-                        move |_options, _window, cx| {
-                            render_about_updates(
-                                services.clone(),
-                                i18n.clone(),
-                                settings.clone(),
-                                cx,
-                            )
-                        }
-                    }),
-                )),
-        ])
+                    ),
+            )
     }
 }
 
+struct PreferenceInputState {
+    input: Entity<InputState>,
+    _subscription: Subscription,
+}
+
+fn preference_text_input(
+    id: SharedString,
+    label: SharedString,
+    current: SharedString,
+    on_change: impl Fn(SharedString, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut Context<StewardSettings>,
+) -> AnyElement {
+    let state_entity = window.use_keyed_state(id, cx, {
+        let current = current.clone();
+        move |window, cx| {
+            let input = cx.new(|cx| InputState::new(window, cx).default_value(current));
+            let _subscription = cx.subscribe(&input, move |_, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    on_change(input.read(cx).value(), cx);
+                }
+            });
+            PreferenceInputState {
+                input,
+                _subscription,
+            }
+        }
+    });
+
+    state_entity.update(cx, |state, cx| {
+        if state.input.read(cx).value() != current {
+            state.input.update(cx, |input, cx| {
+                input.set_value(current, window, cx);
+            });
+        }
+    });
+
+    Input::new(&state_entity.read(cx).input)
+        .aria_label(label)
+        .w(px(160.0))
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_plugin_preferences(
     port: PluginManagementPort,
     snapshot: &PluginManagementSnapshot,
     i18n: &Localization,
     locale: &str,
-) -> Vec<SettingGroup> {
+    accent: u32,
+    view: Entity<StewardSettings>,
+    window: &mut Window,
+    cx: &mut Context<StewardSettings>,
+) -> Vec<AnyElement> {
     snapshot
         .catalog
         .installed
@@ -779,87 +1452,53 @@ fn render_plugin_preferences(
         .filter(|plugin| !plugin.manifest.preferences.is_empty())
         .map(|plugin| {
             let plugin_id = plugin.manifest.id.clone();
-            let items = plugin
+            let fields = plugin
                 .manifest
                 .preferences
                 .fields
                 .iter()
                 .map(|field| {
-                    let title = preference_title(&plugin_id, field, locale, i18n);
-                    let description = preference_description(&plugin_id, field, locale, i18n);
-                    let field_item = match field.kind {
+                    let title =
+                        SharedString::from(preference_title(&plugin_id, field, locale, i18n));
+                    let description = preference_description(&plugin_id, field, locale, i18n)
+                        .map(SharedString::from);
+                    let field_id = SharedString::from(format!(
+                        "plugin-preference-{}-{}",
+                        plugin_id, field.key
+                    ));
+
+                    let control = match field.kind {
                         PluginPreferenceKind::Boolean => {
-                            let read_port = port.clone();
-                            let write_port = port.clone();
-                            let dirty_port = port.clone();
-                            let reset_port = port.clone();
-                            let read_plugin = plugin_id.clone();
-                            let write_plugin = plugin_id.clone();
-                            let dirty_plugin = plugin_id.clone();
-                            let reset_plugin = plugin_id.clone();
-                            let read_key = field.key.clone();
-                            let write_key = field.key.clone();
-                            let dirty_key = field.key.clone();
-                            let reset_key = field.key.clone();
-                            let title = SharedString::from(title.clone());
-                            let switch_id = SharedString::from(format!(
-                                "plugin-preference-switch-{}-{}",
-                                plugin_id, field.key
-                            ));
                             let default = field
                                 .default
                                 .as_ref()
                                 .and_then(serde_json::Value::as_bool)
                                 .unwrap_or(false);
-                            SettingItem::new(
+                            let checked = snapshot
+                                .preferences
+                                .get(&plugin_id)
+                                .and_then(|values| values.get(&field.key))
+                                .and_then(serde_json::Value::as_bool)
+                                .unwrap_or(default);
+                            let write_port = port.clone();
+                            let write_plugin = plugin_id.clone();
+                            let write_key = field.key.clone();
+                            let write_view = view.clone();
+                            settings_switch(
+                                field_id.clone(),
                                 title.clone(),
-                                settings_switch(
-                                    switch_id,
-                                    title,
-                                    move |_| {
-                                        read_port
-                                            .snapshot()
-                                            .preferences
-                                            .get(&read_plugin)
-                                            .and_then(|values| values.get(&read_key))
-                                            .and_then(serde_json::Value::as_bool)
-                                            .unwrap_or(false)
-                                    },
-                                    move |enabled, _| {
-                                        write_port.set_preference(
-                                            write_plugin.clone(),
-                                            write_key.clone(),
-                                            serde_json::json!(enabled),
-                                        );
-                                    },
-                                    move |_| {
-                                        let enabled = dirty_port
-                                            .snapshot()
-                                            .preferences
-                                            .get(&dirty_plugin)
-                                            .and_then(|values| values.get(&dirty_key))
-                                            .and_then(serde_json::Value::as_bool)
-                                            .unwrap_or(default);
-                                        enabled != default
-                                    },
-                                    move |_| {
-                                        let enabled = reset_port
-                                            .snapshot()
-                                            .preferences
-                                            .get(&reset_plugin)
-                                            .and_then(|values| values.get(&reset_key))
-                                            .and_then(serde_json::Value::as_bool)
-                                            .unwrap_or(default);
-                                        if enabled != default {
-                                            reset_port.set_preference(
-                                                reset_plugin.clone(),
-                                                reset_key.clone(),
-                                                serde_json::json!(default),
-                                            );
-                                        }
-                                    },
-                                ),
+                                checked,
+                                accent,
+                                move |enabled, cx| {
+                                    write_port.set_preference(
+                                        write_plugin.clone(),
+                                        write_key.clone(),
+                                        serde_json::json!(enabled),
+                                    );
+                                    write_view.update(cx, |_, cx| cx.notify());
+                                },
                             )
+                            .into_any_element()
                         }
                         PluginPreferenceKind::Select => {
                             let options = field
@@ -874,12 +1513,6 @@ fn render_plugin_preferences(
                                     )
                                 })
                                 .collect::<Vec<_>>();
-                            let read_port = port.clone();
-                            let write_port = port.clone();
-                            let read_plugin = plugin_id.clone();
-                            let write_plugin = plugin_id.clone();
-                            let read_key = field.key.clone();
-                            let write_key = field.key.clone();
                             let default = field
                                 .default
                                 .as_ref()
@@ -887,89 +1520,98 @@ fn render_plugin_preferences(
                                 .or_else(|| {
                                     field.options.first().map(|option| option.value.as_str())
                                 })
-                                .unwrap_or_default()
-                                .to_owned();
-                            SettingItem::new(
-                                title,
-                                SettingField::dropdown(
-                                    options,
-                                    move |_| {
-                                        SharedString::from(
-                                            read_port
-                                                .snapshot()
-                                                .preferences
-                                                .get(&read_plugin)
-                                                .and_then(|values| values.get(&read_key))
-                                                .and_then(serde_json::Value::as_str)
-                                                .unwrap_or_default(),
-                                        )
-                                    },
-                                    move |value, _| {
-                                        write_port.set_preference(
-                                            write_plugin.clone(),
-                                            write_key.clone(),
-                                            serde_json::json!(value.to_string()),
-                                        );
-                                    },
-                                )
-                                .default_value(SharedString::from(default)),
+                                .unwrap_or_default();
+                            let current = snapshot
+                                .preferences
+                                .get(&plugin_id)
+                                .and_then(|values| values.get(&field.key))
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or(default);
+                            let write_port = port.clone();
+                            let write_plugin = plugin_id.clone();
+                            let write_key = field.key.clone();
+                            let write_view = view.clone();
+                            settings_dropdown(
+                                field_id.clone(),
+                                title.clone(),
+                                options,
+                                SharedString::from(current),
+                                move |value, cx| {
+                                    write_port.set_preference(
+                                        write_plugin.clone(),
+                                        write_key.clone(),
+                                        serde_json::json!(value.to_string()),
+                                    );
+                                    write_view.update(cx, |_, cx| cx.notify());
+                                },
+                                150.0,
                             )
                         }
                         PluginPreferenceKind::Text
                         | PluginPreferenceKind::Folder
                         | PluginPreferenceKind::Application => {
-                            let read_port = port.clone();
-                            let write_port = port.clone();
-                            let read_plugin = plugin_id.clone();
-                            let write_plugin = plugin_id.clone();
-                            let read_key = field.key.clone();
-                            let write_key = field.key.clone();
                             let default = field
                                 .default
                                 .as_ref()
                                 .and_then(serde_json::Value::as_str)
-                                .unwrap_or_default()
-                                .to_owned();
-                            SettingItem::new(
-                                title,
-                                SettingField::input(
-                                    move |_| {
-                                        SharedString::from(
-                                            read_port
-                                                .snapshot()
-                                                .preferences
-                                                .get(&read_plugin)
-                                                .and_then(|values| values.get(&read_key))
-                                                .and_then(serde_json::Value::as_str)
-                                                .unwrap_or_default(),
-                                        )
-                                    },
-                                    move |value, _| {
-                                        write_port.set_preference(
-                                            write_plugin.clone(),
-                                            write_key.clone(),
-                                            serde_json::json!(value.to_string()),
-                                        );
-                                    },
-                                )
-                                .default_value(SharedString::from(default)),
+                                .unwrap_or_default();
+                            let current = snapshot
+                                .preferences
+                                .get(&plugin_id)
+                                .and_then(|values| values.get(&field.key))
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or(default);
+                            let write_port = port.clone();
+                            let write_plugin = plugin_id.clone();
+                            let write_key = field.key.clone();
+                            let write_view = view.clone();
+                            preference_text_input(
+                                field_id.clone(),
+                                title.clone(),
+                                SharedString::from(current),
+                                move |value, cx| {
+                                    write_port.set_preference(
+                                        write_plugin.clone(),
+                                        write_key.clone(),
+                                        serde_json::json!(value.to_string()),
+                                    );
+                                    write_view.update(cx, |_, cx| cx.notify());
+                                },
+                                window,
+                                cx,
                             )
                         }
                     };
-                    match description {
-                        Some(description) => field_item.description(description),
-                        None => field_item,
-                    }
+
+                    settings_card(field_id, title, description, control).into_any_element()
                 })
                 .collect::<Vec<_>>();
-            SettingGroup::new()
-                .title(replace_placeholder(
-                    i18n.translate("settings-plugin-preferences-title"),
-                    "plugin",
-                    &plugin.manifest.name,
-                ))
-                .description(i18n.translate("settings-plugin-preferences-description"))
-                .items(items)
+
+            v_flex()
+                .w_full()
+                .gap(px(8.0))
+                .child(
+                    v_flex()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(px(18.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(replace_placeholder(
+                                    i18n.translate("settings-plugin-preferences-title"),
+                                    "plugin",
+                                    &plugin.manifest.name,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(settings_disabled_foreground())
+                                .child(i18n.translate("settings-plugin-preferences-description")),
+                        ),
+                )
+                .child(v_flex().w_full().gap(px(4.0)).children(fields))
+                .into_any_element()
         })
         .collect()
 }
@@ -1206,19 +1848,20 @@ fn compact_identifier(value: &str) -> String {
     format!("{start}...{end}")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_plugins(
     port: PluginManagementPort,
     snapshot: PluginManagementSnapshot,
     developer_diagnostics: DeveloperDiagnosticsPort,
     i18n: Rc<Localization>,
-    plugin_search: &Entity<InputState>,
-    settings: &Entity<StewardSettings>,
+    query: &str,
+    expanded_plugin_capabilities: BTreeSet<String>,
+    settings: Entity<StewardSettings>,
+    accent: u32,
     cx: &mut App,
 ) -> impl IntoElement {
     let developer_mode = developer_diagnostics.is_enabled();
     let busy = snapshot.busy;
-    let expanded_plugin_capabilities = settings.read(cx).expanded_plugin_capabilities.clone();
-    let query = plugin_search.read(cx).value().trim().to_lowercase();
     let matching_plugins = snapshot
         .catalog
         .installed
@@ -1237,74 +1880,10 @@ fn render_plugins(
                 publisher_key_id,
                 &i18n,
             );
-            plugin_matches_query(plugin, &author, &query)
+            plugin_matches_query(plugin, &author, query)
         })
         .collect::<Vec<_>>();
-    let mut content = v_flex().gap_4().w_full().child(
-        div()
-            .w_full()
-            .on_mouse_down_out(|_, window, cx| window.blur(cx))
-            .child(
-                Input::new(plugin_search)
-                    .id("plugins-search")
-                    .prefix(
-                        Icon::new(IconName::Search)
-                            .size(px(16.0))
-                            .text_color(cx.theme().muted_foreground),
-                    )
-                    .cleanable(true)
-                    .w_full(),
-            ),
-    );
-    let refresh_port = port.clone();
-    let mut actions = h_flex().w_full().flex_wrap().gap_2().child(
-        Button::new("plugin-marketplace-refresh")
-            .label(i18n.translate("settings-plugin-sync-marketplace"))
-            .primary()
-            .compact()
-            .disabled(busy)
-            .on_click(move |_, _, _| refresh_port.sync_marketplace()),
-    );
-    if developer_mode {
-        let install_zip_port = port.clone();
-        let install_directory_port = port.clone();
-        let install_zip_title = i18n.translate("settings-plugin-install-package");
-        let install_directory_title = install_zip_title.clone();
-        actions = actions
-            .child(
-                Button::new("plugin-install-zip")
-                    .label(i18n.translate("settings-plugin-install-zip"))
-                    .outline()
-                    .compact()
-                    .disabled(busy)
-                    .on_click(move |_, window, cx| {
-                        prompt_for_plugin_package(
-                            window,
-                            cx,
-                            install_zip_port.clone(),
-                            true,
-                            install_zip_title.clone(),
-                        );
-                    }),
-            )
-            .child(
-                Button::new("plugin-install-directory")
-                    .label(i18n.translate("settings-plugin-install-directory"))
-                    .outline()
-                    .compact()
-                    .disabled(busy)
-                    .on_click(move |_, window, cx| {
-                        prompt_for_plugin_package(
-                            window,
-                            cx,
-                            install_directory_port.clone(),
-                            false,
-                            install_directory_title.clone(),
-                        );
-                    }),
-            );
-    }
-    content = content.child(actions);
+    let mut content = v_flex().gap_4().w_full();
 
     let auto_update_label =
         SharedString::from(i18n.translate("settings-plugin-auto-update-official"));
@@ -1312,96 +1891,23 @@ fn render_plugins(
         SharedString::from(i18n.translate("settings-plugin-auto-update-official-description"));
     let auto_update_checked = snapshot.official_plugin_auto_update;
     let auto_update_port = port.clone();
-    let auto_update_switch = Switch::new("plugin-auto-update-official")
-        .accessibility_label(auto_update_label.clone())
-        .checked(auto_update_checked)
-        .focus_ring(false)
-        .on_click(move |checked, _, _| {
-            auto_update_port.set_official_plugin_auto_update(*checked);
-        });
-    content = content.child(
-        h_flex()
-            .w_full()
-            .items_center()
-            .justify_between()
-            .gap_4()
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(div().text_size(px(14.0)).child(auto_update_label))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(cx.theme().muted_foreground)
-                            .child(auto_update_description),
-                    ),
-            )
-            .child(auto_update_switch),
+    let auto_update_view = settings.clone();
+    let auto_update_switch = settings_switch(
+        "plugin-auto-update-official",
+        auto_update_label.clone(),
+        auto_update_checked,
+        accent,
+        move |enabled, cx| {
+            auto_update_port.set_official_plugin_auto_update(enabled);
+            auto_update_view.update(cx, |_, cx| cx.notify());
+        },
     );
-
-    if let Some(status) = snapshot.marketplace_refresh {
-        let message_id =
-            match status {
-                MarketplaceRefreshStatus::Updated => "settings-plugin-marketplace-updated",
-                MarketplaceRefreshStatus::UpToDate => "settings-plugin-marketplace-current",
-                MarketplaceRefreshStatus::Unavailable => {
-                    if snapshot.catalog.marketplace.entries.iter().any(|entry| {
-                        entry.source == steward_plugin_store::MarketplaceSource::Remote
-                    }) {
-                        "settings-plugin-marketplace-offline-saved"
-                    } else {
-                        "settings-plugin-marketplace-offline"
-                    }
-                }
-            };
-        content = content.child(
-            div()
-                .text_size(px(12.0))
-                .text_color(if status == MarketplaceRefreshStatus::Updated {
-                    cx.theme().primary
-                } else {
-                    cx.theme().muted_foreground
-                })
-                .child(i18n.translate(message_id)),
-        );
-    }
-
-    if let Some(message) = &snapshot.message {
-        content = content.child(
-            div()
-                .text_size(px(12.0))
-                .text_color(cx.theme().primary)
-                .child(message.clone()),
-        );
-    }
-    if let Some(error) = &snapshot.error {
-        content = content.child(
-            div()
-                .text_size(px(12.0))
-                .text_color(cx.theme().danger)
-                .child(error.clone()),
-        );
-    }
-    for error in &snapshot.catalog.marketplace_errors {
-        content = content.child(
-            div()
-                .text_size(px(12.0))
-                .text_color(cx.theme().danger)
-                .child(error.clone()),
-        );
-    }
-    if let Some(revocations) = &snapshot.catalog.revocations {
-        content = content.child(
-            div()
-                .text_size(px(12.0))
-                .text_color(cx.theme().muted_foreground)
-                .child(format!(
-                    "{} {}",
-                    i18n.translate("settings-plugin-revocations"),
-                    revocations.sequence
-                )),
-        );
-    }
+    content = content.child(settings_card(
+        "plugin-auto-update-row",
+        auto_update_label,
+        Some(auto_update_description),
+        auto_update_switch,
+    ));
 
     content = content.child(render_section_heading(
         i18n.translate("settings-plugin-installed"),
@@ -1476,18 +1982,11 @@ fn render_plugins(
             .map(|entry| MarketplaceRequest::from(&entry));
         let update_port = port.clone();
         let remove_port = port.clone();
-        let rollback_port = port.clone();
         let reload_port = port.clone();
-        let rollback_id = plugin_id.clone();
         let remove_id = plugin_id.clone();
         let remove_name = plugin.manifest.name.clone();
         let remove_i18n = i18n.clone();
         let reload_id = plugin_id.clone();
-        let rollback_version = plugin
-            .history
-            .first()
-            .map(|history| history.version.as_str())
-            .unwrap_or_default();
         let mut actions = h_flex().flex_wrap().gap_1();
         if let Some(update_request) = update {
             actions = actions.child(
@@ -1497,20 +1996,6 @@ fn render_plugins(
                     .compact()
                     .disabled(busy)
                     .on_click(move |_, _, _| update_port.update(update_request.clone())),
-            );
-        }
-        if !rollback_version.is_empty() {
-            let label = format!(
-                "{} {rollback_version}",
-                i18n.translate("settings-plugin-rollback")
-            );
-            actions = actions.child(
-                Button::new(format!("plugin-rollback-{plugin_id}"))
-                    .label(label)
-                    .outline()
-                    .compact()
-                    .disabled(busy)
-                    .on_click(move |_, _, _| rollback_port.rollback(rollback_id.clone())),
             );
         }
         if developer_mode {
@@ -1547,10 +2032,10 @@ fn render_plugins(
             .border_color(if pending_review {
                 cx.theme().primary
             } else {
-                cx.theme().border
+                settings_control_border().into()
             })
-            .bg(cx.theme().background)
-            .hover(|this| this.bg(cx.theme().muted.opacity(0.65)))
+            .bg(settings_plugin_card_fill())
+            .hover(|this| this.bg(settings_plugin_card_hover()))
             .child(
                 h_flex()
                     .items_start()
@@ -1735,7 +2220,7 @@ fn render_marketplace(
         .collect::<Vec<_>>();
 
     let content = v_flex().gap_3().w_full().child(render_section_heading(
-        i18n.translate("settings-plugin-marketplace"),
+        i18n.translate("settings-plugin-tab-uninstalled"),
         matching.len(),
         cx,
     ));
@@ -1781,8 +2266,8 @@ fn render_marketplace(
             .p_3()
             .rounded(cx.theme().radius)
             .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().background)
+            .border_color(settings_control_border())
+            .bg(settings_plugin_card_fill())
             .child(
                 h_flex()
                     .items_start()
@@ -2243,8 +2728,8 @@ fn render_installed_capabilities(view: InstalledCapabilityView<'_>, cx: &App) ->
                     .p_2()
                     .rounded(px(6.0))
                     .border_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().background)
+                    .border_color(settings_control_border())
+                    .bg(settings_nested_card_fill())
                     .child(
                         v_flex()
                             .flex_1()
@@ -2990,32 +3475,48 @@ pub(crate) fn init_ui(cx: &mut App, accent: &str) {
 pub(crate) fn apply_theme(cx: &mut App, accent: &str) {
     let accent = parse_hex_color(accent).unwrap_or(palette::ACCENT);
     Theme::update(cx, |theme| {
-        theme.colors.background = rgb(palette::SETTINGS_BACKGROUND).into();
+        theme.colors.background = rgb(0x202020).into();
         theme.colors.foreground = rgb(palette::FOREGROUND).into();
-        theme.colors.border = rgb(palette::BORDER).into();
-        theme.colors.input = rgb(palette::BORDER).into();
-        theme.colors.group_box = rgb(palette::BACKGROUND_ALT).into();
+        theme.colors.border = rgb(0xffffff).opacity(0.10).into();
+        theme.colors.input = rgb(0xffffff).opacity(0.10).into();
+        theme.colors.group_box = rgb(0xffffff).opacity(0.05).into();
         theme.colors.group_box_foreground = rgb(palette::FOREGROUND).into();
-        theme.colors.muted = rgb(palette::BACKGROUND_ALT).into();
-        theme.colors.muted_foreground = rgb(palette::MUTED_FOREGROUND).into();
+        theme.colors.accent = rgb(0xffffff).opacity(0.10).into();
+        theme.colors.accent_foreground = rgb(palette::FOREGROUND).into();
+        theme.colors.button = rgb(0xffffff).opacity(0.10).into();
+        theme.colors.button_active = rgb(0xffffff).opacity(0.07).into();
+        theme.colors.button_hover = rgb(0xffffff).opacity(0.16).into();
+        theme.colors.button_foreground = rgb(palette::FOREGROUND).into();
+        theme.colors.list = rgb(0xffffff).opacity(0.06).into();
+        theme.colors.list_active = rgb(0xffffff).opacity(0.14).into();
+        theme.colors.list_even = rgb(0xffffff).opacity(0.03).into();
+        theme.colors.list_hover = rgb(0xffffff).opacity(0.10).into();
+        theme.colors.muted = rgb(0xffffff).opacity(0.10).into();
+        theme.colors.muted_foreground = rgb(0xffffff).opacity(0.64).into();
+        theme.colors.popover = rgb(0x303034).into();
+        theme.colors.popover_foreground = rgb(palette::FOREGROUND).into();
         theme.colors.primary = rgb(accent).into();
         theme.colors.primary_active = rgb(accent).into();
         theme.colors.primary_hover = rgb(accent).into();
         theme.colors.ring = rgb(accent).into();
         theme.colors.caret = rgb(accent).into();
-        theme.colors.switch = rgb(palette::SWITCH_TRACK_OFF).into();
+        theme.colors.secondary = rgb(0xffffff).opacity(0.12).into();
+        theme.colors.secondary_active = rgb(0xffffff).opacity(0.08).into();
+        theme.colors.secondary_foreground = rgb(palette::FOREGROUND).into();
+        theme.colors.secondary_hover = rgb(0xffffff).opacity(0.16).into();
+        theme.colors.switch = rgb(0xffffff).opacity(0.08).into();
         theme.colors.switch_thumb = rgb(palette::SWITCH_THUMB).into();
-        theme.colors.sidebar = rgb(palette::SETTINGS_BACKGROUND).into();
-        theme.colors.sidebar_accent = rgb(palette::BACKGROUND_ALT).into();
+        theme.colors.sidebar = rgb(0x202020).into();
+        theme.colors.sidebar_accent = rgb(0xffffff).opacity(0.06).into();
         theme.colors.sidebar_accent_foreground = rgb(palette::FOREGROUND).into();
-        theme.colors.sidebar_border = rgb(palette::BORDER).into();
+        theme.colors.sidebar_border = rgb(0xffffff).opacity(0.10).into();
         theme.colors.sidebar_foreground = rgb(palette::FOREGROUND).into();
         theme.colors.sidebar_primary = rgb(accent).into();
         theme.colors.sidebar_primary_foreground = rgb(palette::FOREGROUND).into();
-        theme.colors.title_bar = rgb(palette::SETTINGS_BACKGROUND).into();
-        theme.colors.title_bar_border = rgb(palette::BORDER).into();
-        theme.radius = px(8.0);
-        theme.radius_lg = px(10.0);
+        theme.colors.title_bar = rgb(0x202020).into();
+        theme.colors.title_bar_border = rgb(0xffffff).opacity(0.10).into();
+        theme.radius = px(SETTINGS_CONTROL_RADIUS);
+        theme.radius_lg = px(SETTINGS_CARD_RADIUS);
     });
 }
 

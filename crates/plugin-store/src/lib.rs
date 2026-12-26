@@ -359,7 +359,14 @@ impl PluginStore {
     }
 
     pub fn marketplace(&self) -> Result<MarketplaceIndex> {
-        remote_marketplace::validate_cached_catalog(self)?;
+        if remote_marketplace::validate_cached_catalog(self)?
+            == remote_marketplace::CachedCatalogStatus::MissingSignature
+        {
+            // Never expose remote entries when their signature is missing.
+            // Installed plugins remain available, and the next marketplace
+            // sync downloads a new catalog and signature pair.
+            return Ok(MarketplaceIndex::default());
+        }
         marketplace::read_index(&self.marketplace_dir)
     }
 
