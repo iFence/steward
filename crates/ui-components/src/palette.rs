@@ -51,7 +51,7 @@ pub const ROW_BACKGROUND_SELECTED: u32 = 0x414146;
 /// Borders and input outlines. Tinycast's `border` (white 0.20) blended onto
 /// [`BACKGROUND`].
 pub const BORDER: u32 = 0x4d4d50;
-/// Primary text and the caret. Tinycast's `textPrimary` (white 1.00).
+/// Primary text. Tinycast's `textPrimary` (white 1.00).
 pub const FOREGROUND: u32 = 0xffffff;
 /// Secondary / placeholder text and trailing kind labels. Tinycast's
 /// `textTertiary` (white 0.40) blended onto [`BACKGROUND`].

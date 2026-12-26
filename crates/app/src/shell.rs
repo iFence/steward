@@ -22,6 +22,10 @@ const MAX_VISIBLE_ROWS: usize = 8;
 const ROW_HEIGHT: f32 = 42.0;
 const RESULT_SEPARATOR_HEIGHT: f32 = 1.0;
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(40);
+/// NSH's native input caret is 1px and has no width style; the launcher draws
+/// a slightly wider accent caret so it stays legible over glass backgrounds.
+const LAUNCHER_CARET_WIDTH: f32 = 2.0;
+const CARET_BLINK_INTERVAL: Duration = Duration::from_millis(530);
 const ACTION_MENU_MIN_HEIGHT: f32 = 380.0;
 const ACTION_MENU_HEADER_HEIGHT: f32 = 40.0;
 const ACTION_MENU_ROW_HEIGHT: f32 = 32.0;
@@ -177,6 +181,17 @@ pub fn StewardLauncher() -> impl IntoElement {
     let observed_launcher_focus = signal(app.launcher_focus_revision());
     let focus_retries = signal(0_u8);
     let scrim_alpha = signal(app.launcher_scrim_alpha());
+    let accent_color = signal(app.accent_color());
+    let caret_bounds = signal(None::<Bounds<Points>>);
+    let caret_focused = signal(true);
+    let caret_collapsed = signal(true);
+    let caret_composing = signal(false);
+    let caret_blink_on = signal(true);
+    set_interval(CARET_BLINK_INTERVAL, move || {
+        if caret_focused.get_untracked() {
+            caret_blink_on.update(|visible| *visible = !*visible);
+        }
+    });
     set_interval(Duration::from_millis(250), {
         let app = app.clone();
         let filter = filter.clone();
@@ -203,6 +218,7 @@ pub fn StewardLauncher() -> impl IntoElement {
             let reset_revision = app.launcher_reset_revision();
             let focus_revision = app.launcher_focus_revision();
             let launcher_scrim_alpha = app.launcher_scrim_alpha();
+            let launcher_accent_color = app.accent_color();
             let reset_changed = reset_revision != observed_launcher_reset.get_untracked();
             let focus_changed = focus_revision != observed_launcher_focus.get_untracked();
             if reset_changed {
@@ -214,6 +230,9 @@ pub fn StewardLauncher() -> impl IntoElement {
             }
             if launcher_scrim_alpha != scrim_alpha.get_untracked() {
                 scrim_alpha.set(launcher_scrim_alpha);
+            }
+            if launcher_accent_color != accent_color.get_untracked() {
+                accent_color.set(launcher_accent_color);
             }
             if reset_changed || focus_changed {
                 app.send_window_command(WindowCommand::FocusLauncher);
@@ -445,6 +464,7 @@ pub fn StewardLauncher() -> impl IntoElement {
     let settings_button_app = app.clone();
 
     view()
+        .relative()
         .size_full()
         .py(px(LAUNCHER_MARGIN))
         .window_drag(true)
@@ -480,6 +500,7 @@ pub fn StewardLauncher() -> impl IntoElement {
                                 .on_change({
                                     let filter = filter.clone();
                                     move |text: &str| {
+                                        caret_blink_on.set(true);
                                         if crate::metrics::enabled() {
                                             crate::metrics::value(
                                                 "launcher_input_update",
@@ -494,6 +515,30 @@ pub fn StewardLauncher() -> impl IntoElement {
                                     let submit = submit.clone();
                                     move |text: &str| submit(text)
                                 })
+                                .on_focus(move || {
+                                    caret_focused.set(true);
+                                    caret_blink_on.set(true);
+                                })
+                                .on_blur(move || {
+                                    caret_focused.set(false);
+                                    caret_blink_on.set(false);
+                                })
+                                .on_caret_move(move |event: &CaretEvent| {
+                                    let bounds = event.page_bounds;
+                                    caret_bounds.set(
+                                        (bounds.size.width.0 > 0.0 && bounds.size.height.0 > 0.0)
+                                            .then_some(bounds),
+                                    );
+                                    caret_blink_on.set(true);
+                                })
+                                .on_selection_change(move |selection: &Selection| {
+                                    caret_collapsed.set(selection.start == selection.end);
+                                    caret_blink_on.set(true);
+                                })
+                                .on_composition_change(move |composition: &Composition| {
+                                    caret_composing.set(composition.composing);
+                                    caret_blink_on.set(true);
+                                })
                                 .text_size(px(16.0))
                                 .text_color(rgb(steward_ui_components::palette::FOREGROUND))
                                 .placeholder_color(
@@ -501,7 +546,8 @@ pub fn StewardLauncher() -> impl IntoElement {
                                         steward_ui_components::palette::PLACEHOLDER_OPACITY,
                                     ),
                                 )
-                                .selection_color(rgb(steward_ui_components::palette::ACCENT)),
+                                .caret(false)
+                                .selection_color(move || rgb(accent_color.get())),
                         ),
                 )
                 .when(has_rows(), |this| {
@@ -592,6 +638,7 @@ pub fn StewardLauncher() -> impl IntoElement {
                                                 search: action_search,
                                                 selected: action_selected,
                                                 input_ref: action_input_ref,
+                                                accent_color,
                                                 activate_selected: activate_selected_action,
                                                 set_open: set_actions_open,
                                             },
@@ -600,6 +647,14 @@ pub fn StewardLauncher() -> impl IntoElement {
                         ),
                 ),
         )
+        .child(launcher_caret(LauncherCaretState {
+            bounds: caret_bounds,
+            focused: caret_focused,
+            collapsed: caret_collapsed,
+            composing: caret_composing,
+            blink_on: caret_blink_on,
+            accent_color,
+        }))
 }
 
 fn launcher_height(visible_rows: usize) -> f32 {
@@ -809,8 +864,50 @@ struct ActionMenuState {
     search: Signal<String>,
     selected: Signal<Option<ActionMenuItemKind>>,
     input_ref: nsh_core::element::ElementRef,
+    accent_color: Signal<u32>,
     activate_selected: Rc<dyn Fn() -> bool>,
     set_open: Rc<dyn Fn(bool)>,
+}
+
+#[derive(Clone, Copy)]
+struct LauncherCaretState {
+    bounds: Signal<Option<Bounds<Points>>>,
+    focused: Signal<bool>,
+    collapsed: Signal<bool>,
+    composing: Signal<bool>,
+    blink_on: Signal<bool>,
+    accent_color: Signal<u32>,
+}
+
+fn launcher_caret(state: LauncherCaretState) -> impl IntoElement {
+    let LauncherCaretState {
+        bounds,
+        focused,
+        collapsed,
+        composing,
+        blink_on,
+        accent_color,
+    } = state;
+    view()
+        .test_id("launcher-caret")
+        .absolute()
+        .left(move || px(bounds.get().map_or(0.0, |bounds| bounds.origin.x.0)))
+        .top(move || px(bounds.get().map_or(0.0, |bounds| bounds.origin.y.0)))
+        .w(px(LAUNCHER_CARET_WIDTH))
+        .h(move || px(bounds.get().map_or(0.0, |bounds| bounds.size.height.0)))
+        .bg(move || rgb(accent_color.get()))
+        .opacity(move || {
+            let has_bounds = bounds
+                .get()
+                .is_some_and(|bounds| bounds.size.width.0 > 0.0 && bounds.size.height.0 > 0.0);
+            if focused.get() && blink_on.get() && has_bounds && (collapsed.get() || composing.get())
+            {
+                1.0_f32
+            } else {
+                0.0_f32
+            }
+        })
+        .pointer_events(PointerEvents::None)
 }
 
 struct ActionPanelRowOptions {
@@ -998,6 +1095,7 @@ fn action_menu_content(
         search: action_search,
         selected: action_selected,
         input_ref: action_input_ref,
+        accent_color,
         activate_selected: activate_selected_action,
         set_open: set_actions_open,
     } = state;
@@ -1129,7 +1227,8 @@ fn action_menu_content(
                         .placeholder_color(rgb(
                             steward_ui_components::palette::RESULT_LABEL_FOREGROUND,
                         ))
-                        .selection_color(rgb(steward_ui_components::palette::ACCENT)),
+                        .caret_color(move || rgb(accent_color.get()))
+                        .selection_color(move || rgb(accent_color.get())),
                 ),
         )
 }

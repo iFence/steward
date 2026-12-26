@@ -34,6 +34,9 @@ Conventions:
   can be moved, minimized, and switched behind other applications. The launcher
   clears as soon as a windowed plugin starts, and pending launches are processed
   without waiting for the idle polling interval.
+- **Launcher caret**: The main launcher input now draws a 2px caret and
+  selection highlight with the selected theme accent instead of white or the
+  fixed default violet.
 - **Independent plugin updates**: Official plugins can now be released and
   updated without waiting for a Steward app release. Settings > Plugins includes
   an opt-in switch for compatible stable official plugins; updates adding new

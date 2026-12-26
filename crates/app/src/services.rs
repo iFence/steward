@@ -79,6 +79,7 @@ pub struct WindowCommandPort {
 #[derive(Clone)]
 pub struct UiSettingsPort {
     settings: Arc<RwLock<UiSettings>>,
+    accent_color: Arc<AtomicU32>,
 }
 
 #[derive(Clone)]
@@ -119,6 +120,7 @@ impl AppServices {
         settings: UiSettings,
         search_revision: Arc<AtomicU64>,
     ) -> Self {
+        let accent_color = parse_accent_color(&settings.accent);
         let locale_revision = Arc::new(AtomicU64::new(1));
         let launcher_reset_revision = Arc::new(AtomicU64::new(0));
         let launcher_focus_revision = Arc::new(AtomicU64::new(0));
@@ -135,6 +137,7 @@ impl AppServices {
             commands: WindowCommandPort { window_commands },
             settings: UiSettingsPort {
                 settings: Arc::new(RwLock::new(settings)),
+                accent_color: Arc::new(AtomicU32::new(accent_color)),
             },
             notices: NoticePort {
                 notice: Arc::new(RwLock::new(None)),
@@ -250,9 +253,14 @@ impl AppServices {
     }
 
     pub fn set_accent(&self, accent: impl Into<String>) {
+        let accent = accent.into();
+        let accent_color = parse_accent_color(&accent);
         if let Ok(mut settings) = self.settings.settings.write() {
-            settings.accent = accent.into();
+            settings.accent = accent;
         }
+        self.settings
+            .accent_color
+            .store(accent_color, Ordering::Relaxed);
     }
 
     pub fn set_autostart(&self, enabled: bool) {
@@ -360,6 +368,10 @@ impl LauncherServices {
         self.query.search_revision.load(Ordering::Relaxed)
     }
 
+    pub fn accent_color(&self) -> u32 {
+        self.settings.accent_color.load(Ordering::Relaxed)
+    }
+
     pub fn settings_hotkey(&self) -> String {
         self.settings
             .settings
@@ -446,6 +458,14 @@ pub enum WindowCommand {
 
 pub fn services() -> Option<Arc<LauncherServices>> {
     engine_context::<Arc<LauncherServices>>().map(|services| services.as_ref().clone())
+}
+
+fn parse_accent_color(value: &str) -> u32 {
+    let hex = value.trim().trim_start_matches('#');
+    (hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| u32::from_str_radix(hex, 16).ok())
+        .flatten()
+        .unwrap_or(palette::ACCENT)
 }
 
 pub struct SearchState {
@@ -782,6 +802,18 @@ mod tests {
         assert_eq!(launcher.launcher_focus_revision(), 0);
         services.request_launcher_focus();
         assert_eq!(launcher.launcher_focus_revision(), 1);
+    }
+
+    #[test]
+    fn launcher_accent_color_tracks_theme_updates() {
+        let services = services();
+        let launcher = services.launcher();
+
+        assert_eq!(launcher.accent_color(), palette::ACCENT);
+        services.set_accent("#12AB34");
+        assert_eq!(launcher.accent_color(), 0x12ab34);
+        services.set_accent("not-a-color");
+        assert_eq!(launcher.accent_color(), palette::ACCENT);
     }
 
     #[test]
