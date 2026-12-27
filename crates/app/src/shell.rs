@@ -566,10 +566,21 @@ pub fn StewardLauncher() -> impl IntoElement {
                         .min_h(px(0.0))
                         .flex_col()
                         .window_drag(false)
-                        .child(result_list(rows, selected, &list_ref, first_visible, {
-                            let activate = activate.clone();
-                            move |index| activate(index)
-                        })),
+                        .child(result_list(
+                            rows,
+                            selected,
+                            &list_ref,
+                            first_visible,
+                            move || {
+                                rgb(0xffffff).opacity(crate::theme::adaptive_selection_alpha(
+                                    scrim_alpha.get(),
+                                ))
+                            },
+                            {
+                                let activate = activate.clone();
+                                move |index| activate(index)
+                            },
+                        )),
                 )
                 .child(
                     view()

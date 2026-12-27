@@ -134,6 +134,10 @@ Conventions:
   backdrop was hidden behind an opaque theme layer, leaving the panel solid
   and square. The panel is now genuinely translucent with Windows 11 rounded
   corners, and the backdrop follows it edge to edge.
+- **Translucent selection**: The selected launcher row is now a translucent
+  wash that follows the frosted panel instead of an opaque gray block. The
+  wash tracks the panel's scrim, brightening slightly over light backdrops
+  so the selection stays readable.
 
 ---
 

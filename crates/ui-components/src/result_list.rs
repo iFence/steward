@@ -54,6 +54,7 @@ pub fn result_list(
     selected: Signal<usize>,
     list_ref: &ElementRef,
     first_visible: Signal<usize>,
+    selection_bg: impl Fn() -> Rgba + Clone + 'static,
     on_activate: impl Fn(usize) + Clone + 'static,
 ) -> impl IntoElement {
     let count = move || rows.with(Vec::len);
@@ -83,11 +84,14 @@ pub fn result_list(
             .items_center()
             .border_b(px(1.0))
             .border_color(rgb(palette::FOREGROUND).opacity(0.04))
-            .bg(move || {
-                if selected.get() == at.index() {
-                    rgb(palette::ROW_BACKGROUND_SELECTED)
-                } else {
-                    rgba(0x00000000)
+            .bg({
+                let selection_bg = selection_bg.clone();
+                move || {
+                    if selected.get() == at.index() {
+                        selection_bg()
+                    } else {
+                        rgba(0x00000000)
+                    }
                 }
             })
             .on_press(move || {
@@ -159,6 +163,8 @@ mod tests {
 
     use nsh_core::element::ImageSrc;
     use nsh_core::prelude::*;
+
+    use crate::palette;
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
 
@@ -213,7 +219,14 @@ mod tests {
             }]);
         });
 
-        result_list(rows, selected, &list_ref, first_visible, |_| {})
+        result_list(
+            rows,
+            selected,
+            &list_ref,
+            first_visible,
+            || rgb(palette::BACKGROUND_ALT),
+            |_| {},
+        )
     }
 
     #[test]

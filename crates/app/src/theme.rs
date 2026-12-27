@@ -36,9 +36,20 @@ pub(crate) fn adaptive_scrim_alpha(backdrop_luminance: Option<f32>) -> f32 {
     alpha.clamp(palette::SCRIM_ALPHA, palette::SCRIM_ALPHA_MAX)
 }
 
+/// Opacity of the selected-row wash on the frosted launcher surface. The
+/// wash tracks the adaptive scrim between [`palette::SELECTION_WASH`] and
+/// [`palette::SELECTION_WASH_MAX`]: over a bright backdrop the whole panel
+/// lightens, and a fixed faint wash would disappear there.
+pub(crate) fn adaptive_selection_alpha(scrim_alpha: f32) -> f32 {
+    let t = ((scrim_alpha - palette::SCRIM_ALPHA)
+        / (palette::SCRIM_ALPHA_MAX - palette::SCRIM_ALPHA))
+        .clamp(0.0, 1.0);
+    palette::SELECTION_WASH + t * (palette::SELECTION_WASH_MAX - palette::SELECTION_WASH)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{adaptive_scrim_alpha, relative_luminance};
+    use super::{adaptive_scrim_alpha, adaptive_selection_alpha, relative_luminance};
     use steward_ui_components::palette;
 
     fn assert_close(actual: f32, expected: f32) {
@@ -67,5 +78,19 @@ mod tests {
         let mid = adaptive_scrim_alpha(Some(0.5));
         assert!(mid > palette::SCRIM_ALPHA);
         assert!(mid < palette::SCRIM_ALPHA_MAX);
+    }
+
+    #[test]
+    fn selection_wash_tracks_the_scrim() {
+        assert_close(
+            adaptive_selection_alpha(palette::SCRIM_ALPHA),
+            palette::SELECTION_WASH,
+        );
+        assert_close(
+            adaptive_selection_alpha(palette::SCRIM_ALPHA_MAX),
+            palette::SELECTION_WASH_MAX,
+        );
+        assert_close(adaptive_selection_alpha(0.0), palette::SELECTION_WASH);
+        assert_close(adaptive_selection_alpha(1.0), palette::SELECTION_WASH_MAX);
     }
 }
