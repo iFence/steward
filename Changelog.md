@@ -10,6 +10,10 @@ Conventions:
 
 ## v0.4.1
 
+- **Localized plugin feedback**: Plugin installation, removal, updates, capability
+  changes, reloads, and official auto-update results now use clear, friendly text
+  in the selected interface language instead of exposing raw internal capability
+  wording.
 - **WinUI 3 Settings redesign**: The Settings window now uses native Windows 11
   Mica, a 236px WinUI navigation rail with colored icon tiles and selection
   indicators, page-level headings, independent setting cards, WinUI switches
@@ -33,10 +37,14 @@ Conventions:
   tree only when Windows reports an active screen reader (with an environment
   override for other assistive technologies). Unrelated UI Automation clients
   can no longer trigger a full accessibility-tree rebuild on every repaint.
-- **Calendar window**: Calendar now opens in an ordinary resizable window that
-  can be moved, minimized, and switched behind other applications. The launcher
-  clears as soon as a windowed plugin starts, and pending launches are processed
-  without waiting for the idle polling interval.
+- **Resizable plugin windows**: All official plugins now open in ordinary
+  resizable windows that can be moved, minimized, and switched behind other
+  applications. Steward applies this policy even when an older installed
+  package still declares the embedded presentation. Each plugin window uses
+  the plugin's own manifest icon in its title bar and taskbar, falling back to
+  the generic plugin symbol instead of Steward's application icon. The launcher
+  clears as soon as a windowed plugin starts, and pending launches are
+  processed without waiting for the idle polling interval.
 - **Launcher caret**: The main launcher input now draws a 2px caret and
   selection highlight with the selected theme accent instead of white or the
   fixed default violet.
@@ -79,8 +87,10 @@ Conventions:
   longer offers Update when the marketplace release belongs to a different
   publisher key; those packages require an explicit remove and reinstall.
 - **Plugin catalog cleanup**: Removed the UI Showcase official example and its
-  marketplace package. The remaining official plugins continue to cover the
-  component behaviors it demonstrated.
+  marketplace package. Existing installations, retained package history,
+  preferences, permissions, private data, secrets, and cached marketplace
+  entries are automatically purged on startup. The remaining official plugins
+  continue to cover the component behaviors it demonstrated.
 - **Online plugin discovery**: Steward now refreshes the remote marketplace at
   startup and includes matching uninstalled stable plugins in launcher search.
   Choosing a result downloads, verifies, and installs that exact release before

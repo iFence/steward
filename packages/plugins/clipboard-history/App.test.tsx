@@ -59,6 +59,18 @@ test("clipboard history opens as a searchable embedded page", async () => {
   expect(app.texts()).toContain("Copied to clipboard");
 });
 
+test("clipboard history renders as a normal window without embedded navigation", async () => {
+  const copied: string[] = [];
+  const refreshCount = { value: 0 };
+  const appHost = host(copied, refreshCount);
+  appHost.params.presentation = "windowed";
+  const app = await open("./App.tsx", { host: appHost });
+
+  await app.waitFor("id:clipboard-entry-1");
+  expect(app.shows("id:clipboard-entry-1")).toBe(true);
+  expect(app.shows("id:clipboard-back")).toBe(false);
+});
+
 test("clipboard history refreshes when visible and restores launcher focus", async () => {
   const copied: string[] = [];
   const refreshCount = { value: 0 };

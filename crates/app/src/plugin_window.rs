@@ -261,14 +261,14 @@ pub(crate) fn run_plugin_host() {
     #[cfg(target_os = "windows")]
     crate::platform::enable_dark_mode();
 
-    let launch = match prepare_launch(&start.request, &data_dir) {
+    let (launch, plugin_icon) = match prepare_launch(&start.request, &data_dir) {
         Ok(launch) => launch,
         Err((code, error)) => {
             events.failed_and_flush(start.session_id, code, error);
             return;
         }
     };
-    run_child_window(start, launch, data_dir, events);
+    run_child_window(start, launch, plugin_icon, data_dir, events);
 }
 
 fn read_start() -> Result<PluginProcessStart, String> {
@@ -285,7 +285,7 @@ fn read_start() -> Result<PluginProcessStart, String> {
 fn prepare_launch(
     request: &LaunchRequest,
     data_dir: &Path,
-) -> Result<PluginLaunch, (PluginErrorCode, String)> {
+) -> Result<(PluginLaunch, Option<String>), (PluginErrorCode, String)> {
     let plugins_root = std::env::var_os("STEWARD_PLUGINS_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| data_dir.join("plugins"));
@@ -305,6 +305,10 @@ fn prepare_launch(
             .cached_plugins()
             .map_err(|error| (PluginErrorCode::LoadFailed, format!("{error:#}")))?;
     }
+    let icon = plugins
+        .iter()
+        .find(|plugin| plugin.manifest.id == request.plugin_id)
+        .and_then(|plugin| plugin.icon.clone().or_else(|| plugin.manifest.icon.clone()));
     let mut host = PluginHost::new(HostConfig::new(data_dir.to_path_buf()))
         .map_err(|error| (PluginErrorCode::LoadFailed, format!("{error:#}")))?;
     for root in trust_roots() {
@@ -313,6 +317,7 @@ fn prepare_launch(
     }
     host.set_plugins(&plugins);
     host.prepare_launch(request.clone())
+        .map(|launch| (launch, icon))
         .map_err(|error| (error.code(), error.to_string()))
 }
 
@@ -499,6 +504,7 @@ struct PluginFrameView {
     session_id: PluginSessionId,
     events: ChildEventSink,
     embedded: bool,
+    _window_icon: Option<crate::platform::WindowIcon>,
     escape_requested: Arc<AtomicBool>,
     fatal_error: Arc<Mutex<Option<String>>>,
     first_frame_reported: Arc<AtomicBool>,
@@ -715,6 +721,7 @@ fn require_runtime_grant(
 fn run_child_window(
     start: PluginProcessStart,
     launch: PluginLaunch,
+    plugin_icon: Option<String>,
     data_dir: PathBuf,
     events: ChildEventSink,
 ) {
@@ -1767,6 +1774,15 @@ fn run_child_window(
                     let first_frame_reported = first_frame_reported.clone();
                     let escape_requested = escape_requested.clone();
                     move |window, cx| {
+                        let window_icon = plugin_icon
+                            .as_deref()
+                            .and_then(|icon| crate::platform::WindowIcon::from_svg(window, icon))
+                            .or_else(|| {
+                                crate::platform::WindowIcon::from_svg(window, crate::icons::PLUGIN)
+                            });
+                        if let Some(icon) = &window_icon {
+                            icon.apply(window);
+                        }
                         let app = cx.new(|cx| {
                             let options = AppOptions {
                                 app_id,
@@ -1838,6 +1854,7 @@ fn run_child_window(
                             session_id,
                             events: events.clone(),
                             embedded,
+                            _window_icon: window_icon,
                             escape_requested: escape_requested.clone(),
                             fatal_error: fatal_error.clone(),
                             first_frame_reported: first_frame_reported.clone(),

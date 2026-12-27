@@ -178,9 +178,11 @@ is derived by the host from the calling package.
 ## Presentation and navigation
 
 The command manifest declares `presentation: "windowed"` or `"embedded"`.
-`launchParams().presentation` exposes the verified value. Embedded commands
-still run in the isolated plugin-host child process and use a
-launcher-positioned frameless hosted surface.
+`launchParams().presentation` exposes the effective value. Steward pins
+first-party `it.aspirin.*` commands to `windowed` even when an older installed
+package still declares `embedded`. Embedded third-party commands still run in
+the isolated plugin-host child process and use a launcher-positioned frameless
+hosted surface.
 
 ```json
 {

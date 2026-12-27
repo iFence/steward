@@ -998,4 +998,28 @@ mod tests {
             "Profondeur d'analyse maximale"
         );
     }
+
+    #[test]
+    fn official_plugins_open_as_resizable_windows() {
+        let manifests = [
+            include_str!("../../../packages/plugins/calendar/plugin.json"),
+            include_str!("../../../packages/plugins/clipboard-history/plugin.json"),
+            include_str!("../../../packages/plugins/git-repos/plugin.json"),
+            include_str!("../../../packages/plugins/local-files/plugin.json"),
+            include_str!("../../../packages/plugins/network-check/plugin.json"),
+            include_str!("../../../packages/plugins/secret-notes/plugin.json"),
+        ];
+        for source in manifests {
+            let manifest: PluginManifest = serde_json::from_str(source).unwrap();
+            manifest.validate().unwrap();
+            assert!(
+                manifest
+                    .commands
+                    .iter()
+                    .all(|command| command.presentation() == PresentationMode::Windowed),
+                "official plugin '{}' must open in a resizable window",
+                manifest.id
+            );
+        }
+    }
 }

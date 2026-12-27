@@ -183,6 +183,40 @@ fn main() {
         .expect("failed to initialize launcher search"),
     ));
     let trust_roots = load_trust_roots(&search, &developer_profile);
+    let plugins_root = developer_profile.plugins_dir.clone();
+    let plugin_store = steward_plugin_store::PluginStore::open(
+        steward_plugin_store::PluginStoreConfig::new(data_dir.clone(), plugins_root, trust_roots)
+            .with_developer_mode(developer_profile.enabled),
+    )
+    .expect("failed to initialize local plugin store");
+    let purged_retired_plugins = match plugin_store.purge_retired_plugins() {
+        Ok(purged) => purged,
+        Err(error) => {
+            warn!(error = %format!("{error:#}"), "failed to purge retired official plugins");
+            Vec::new()
+        }
+    };
+    if !purged_retired_plugins.is_empty() {
+        info!(
+            plugins = %purged_retired_plugins.join(", "),
+            "purged retired official plugins"
+        );
+    }
+    for plugin_id in steward_plugin_store::RETIRED_OFFICIAL_PLUGIN_IDS {
+        if let Err(error) = plugin_secrets::remove_plugin_secrets(&data_dir, plugin_id) {
+            warn!(
+                plugin_id,
+                error = ?error,
+                "failed to remove retired plugin secrets"
+            );
+        }
+    }
+    if let Err(error) = search.borrow_mut().refresh_plugins_blocking() {
+        warn!(
+            error = %format!("{error:#}"),
+            "failed to refresh plugin routes after retiring plugins"
+        );
+    }
     search.borrow_mut().start();
     let search_revision = search.borrow().revision_handle();
 
@@ -204,12 +238,6 @@ fn main() {
         search_revision,
     ));
     services.configure_developer_diagnostics(developer_profile.enabled, &data_dir);
-    let plugins_root = developer_profile.plugins_dir.clone();
-    let plugin_store = steward_plugin_store::PluginStore::open(
-        steward_plugin_store::PluginStoreConfig::new(data_dir.clone(), plugins_root, trust_roots)
-            .with_developer_mode(developer_profile.enabled),
-    )
-    .expect("failed to initialize local plugin store");
     services.set_plugin_management(plugin_management::PluginManagementPort::spawn(plugin_store));
     services.plugin_management().sync_marketplace();
     if services.check_updates_on_startup() {

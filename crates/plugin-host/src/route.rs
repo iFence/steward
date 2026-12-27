@@ -64,7 +64,7 @@ impl RouteIndex {
                 command: command.name.clone(),
                 title: command.title.clone(),
                 icon: icon.map(str::to_owned),
-                presentation: command.presentation(),
+                presentation: super::effective_presentation(plugin_id, command.presentation()),
                 value: command.trigger.value.clone(),
                 kind: command.trigger.kind,
                 regex: (command.trigger.kind == TriggerType::Regex)
@@ -286,6 +286,21 @@ mod tests {
 
         let hit = index.match_query("repos").into_iter().next().unwrap();
         assert_eq!(hit.presentation, PresentationMode::Embedded);
+    }
+
+    #[test]
+    fn official_route_hits_use_resizable_windows() {
+        let mut embedded = command("clipboard-history", TriggerType::Command, None);
+        embedded.presentation = Some(PresentationMode::Embedded);
+        let mut index = RouteIndex::new();
+        index.add_plugin("it.aspirin.clipboard-history", None, &[embedded]);
+
+        let hit = index
+            .match_query("clipboard-history")
+            .into_iter()
+            .next()
+            .unwrap();
+        assert_eq!(hit.presentation, PresentationMode::Windowed);
     }
 
     #[test]

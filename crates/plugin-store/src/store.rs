@@ -1,9 +1,10 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 use semver::Version;
 use steward_plugin_contract::CapabilityDescriptor;
-use steward_plugin_registry::manifest::load_manifest;
+use steward_plugin_registry::manifest::{load_manifest, MANIFEST_FILE};
 use steward_plugin_registry::Registry;
 use steward_storage::Storage;
 
@@ -265,6 +266,71 @@ pub(crate) fn remove(store: &PluginStore, plugin_id: &str) -> Result<PluginOpera
     })
 }
 
+pub(crate) fn purge(store: &PluginStore, plugin_id: &str) -> Result<bool> {
+    ensure_plugin_id(plugin_id)?;
+    let mut changed = false;
+    let mut state = load_state(store)?;
+    let mut recorded_directories = Vec::new();
+    if let Some(record) = state.plugins.remove(plugin_id) {
+        recorded_directories.extend(
+            record
+                .current
+                .into_iter()
+                .map(|version| PathBuf::from(version.directory)),
+        );
+        recorded_directories.extend(
+            record
+                .history
+                .into_iter()
+                .map(|version| PathBuf::from(version.directory)),
+        );
+        save_state(store, &state)?;
+        changed = true;
+    }
+
+    let active_root = store.plugins_root();
+    let mut active_directories = BTreeSet::new();
+    let canonical = active_root.join(plugin_id);
+    if is_directory(&canonical) {
+        active_directories.insert(canonical);
+    }
+    for entry in std::fs::read_dir(active_root)
+        .with_context(|| format!("read {}", active_root.display()))?
+        .flatten()
+    {
+        let directory = entry.path();
+        if !is_directory(&directory)
+            || manifest_id_from_directory(&directory).as_deref() != Some(plugin_id)
+        {
+            continue;
+        }
+        active_directories.insert(directory);
+    }
+    for directory in active_directories {
+        remove_directory_under(active_root, &directory)?;
+        changed = true;
+    }
+
+    let history_root = store.history_root();
+    for directory in recorded_directories {
+        if !directory.exists() || !is_directory(&directory) {
+            continue;
+        }
+        if directory.starts_with(active_root) {
+            remove_directory_under(active_root, &directory)?;
+        } else if directory.starts_with(&history_root) {
+            remove_directory_under(&history_root, &directory)?;
+        } else {
+            continue;
+        }
+        changed = true;
+    }
+    let _ = std::fs::remove_dir(history_root.join(plugin_id));
+
+    purge_plugin_state(store, plugin_id)?;
+    Ok(changed)
+}
+
 pub(crate) fn rollback(
     store: &PluginStore,
     plugin_id: &str,
@@ -366,6 +432,22 @@ pub(crate) fn refresh_route_cache(store: &PluginStore) -> Result<()> {
     let mut registry = Registry::open_with_root(store.data_dir(), store.plugins_root())?;
     registry.scan()?;
     Ok(())
+}
+
+fn is_directory(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+}
+
+fn manifest_id_from_directory(directory: &Path) -> Option<String> {
+    if let Ok(manifest) = load_manifest(directory) {
+        return Some(manifest.id);
+    }
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(directory.join(MANIFEST_FILE)).ok()?).ok()?;
+    manifest
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
 }
 
 /// Resolve an installed plugin even when an older/manual installation used a

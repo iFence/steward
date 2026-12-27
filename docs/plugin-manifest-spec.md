@@ -51,7 +51,7 @@ Fields:
 | `author`         | string | no          | Repository or publisher display name, up to 128 bytes. Official Steward plugins are labelled as official in Settings. |
 | `version`        | string | yes         | Must match the package app version.                                                                                    |
 | `minHostVersion` | string | third-party | Minimum semantic Steward plugin host API version. Required for new non-official packages.                              |
-| `icon`           | string | recommended | Inline SVG launcher icon. Official plugins must provide it; older manifests receive Steward's generic plugin fallback. |
+| `icon`           | string | recommended | Inline SVG launcher and native window icon. Official plugins must provide it; older manifests receive Steward's generic plugin fallback. |
 | `package`        | string | yes         | Must be `plugin.nshpkg`.                                                                                               |
 | `preferences`    | object | no          | Host-rendered preference schema. It is read without loading the plugin VM.                                             |
 | `commands`       | array  | yes         | At least one command.                                                                                                  |
@@ -66,8 +66,10 @@ Supported presentations are:
 | `embedded` | Opens a launcher-positioned frameless hosted surface in the same isolated plugin-host process. Back and Esc return to the launcher. |
 
 The presentation value is part of signed routing metadata. Schema-v2 manifests
-remain `windowed`; `presentation` requires schema v3. A launch request whose
-mode does not match the signed command is rejected before package verification.
+remain `windowed`; `presentation` requires schema v3. Steward policy pins
+first-party `it.aspirin.*` commands to `windowed` even when an older installed
+package still declares `embedded`. A launch request whose mode does not match
+the command's effective presentation is rejected before package verification.
 
 ## Preferences
 

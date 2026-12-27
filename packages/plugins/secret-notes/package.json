@@ -1,6 +1,6 @@
 {
   "name": "@steward/plugin-secret-notes",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Official example plugin: user-bound encrypted secret notes.",
   "main": "App.tsx",

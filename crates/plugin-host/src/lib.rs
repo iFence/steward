@@ -12,7 +12,9 @@ use std::path::PathBuf;
 use anyhow::Result;
 use nsh_engine::LoadedPackage;
 use nsh_package::PackageReceipt;
-use steward_plugin_contract::{LaunchRequest, PluginErrorCode};
+use steward_plugin_contract::{
+    capabilities::is_official_plugin_id, LaunchRequest, PluginErrorCode, PresentationMode,
+};
 use steward_plugin_registry::PluginMeta;
 
 use catalog::PluginCatalog;
@@ -21,6 +23,14 @@ use trust::PackageTrust;
 
 pub use authorization::PluginAuthorization;
 pub use route::{RouteHit, RouteIndex};
+
+fn effective_presentation(plugin_id: &str, declared: PresentationMode) -> PresentationMode {
+    if is_official_plugin_id(plugin_id) {
+        PresentationMode::Windowed
+    } else {
+        declared
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct HostConfig {
@@ -193,7 +203,9 @@ impl PluginHost {
                 plugin_id: request.plugin_id.clone(),
                 command: request.command.clone(),
             })?;
-        if command.presentation() != request.presentation {
+        if effective_presentation(&request.plugin_id, command.presentation())
+            != request.presentation
+        {
             return Err(PluginHostError::PresentationMismatch {
                 plugin_id: request.plugin_id.clone(),
                 command: request.command.clone(),
@@ -220,6 +232,37 @@ mod tests {
     use std::time::{Duration, Instant};
     use steward_plugin_contract::PresentationMode;
     use steward_plugin_registry::{PluginCommand, PluginManifest, PluginMeta, Registry, Trigger};
+
+    fn embedded_meta(data_dir: &Path, plugin_id: &str) -> PluginMeta {
+        let plugin_dir = data_dir.join("plugins").join(plugin_id);
+        PluginMeta {
+            manifest: PluginManifest {
+                schema_version: 3,
+                id: plugin_id.into(),
+                name: "Embedded".into(),
+                author: None,
+                version: "1.0.0".into(),
+                min_host_version: Some("0.5.0".into()),
+                icon: None,
+                package: "plugin.nshpkg".into(),
+                preferences: Default::default(),
+                commands: vec![PluginCommand {
+                    name: "open".into(),
+                    title: "Open".into(),
+                    keywords: Vec::new(),
+                    trigger: Trigger {
+                        kind: steward_plugin_registry::TriggerType::Command,
+                        value: None,
+                    },
+                    presentation: Some(PresentationMode::Embedded),
+                }],
+            },
+            package: plugin_dir.join("plugin.nshpkg"),
+            dir: plugin_dir,
+            icon: None,
+            scanned_at: 0,
+        }
+    }
 
     #[test]
     fn launch_rejects_presentation_mode_that_does_not_match_signed_metadata() {
@@ -273,6 +316,44 @@ mod tests {
 
         assert!(matches!(
             host.launch_metadata(&request),
+            Err(PluginHostError::PresentationMismatch { .. })
+        ));
+        std::fs::remove_dir_all(data_dir).ok();
+    }
+
+    #[test]
+    fn official_plugins_always_use_resizable_windows() {
+        let data_dir = std::env::temp_dir().join(format!(
+            "steward-official-window-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut host = PluginHost::new(HostConfig::new(data_dir.clone())).unwrap();
+        host.set_plugins(&[embedded_meta(&data_dir, "it.aspirin.clipboard-history")]);
+        let request = LaunchRequest {
+            plugin_id: "it.aspirin.clipboard-history".into(),
+            command: "open".into(),
+            title: "Open".into(),
+            input: String::new(),
+            locale: "en".into(),
+            accent: "#863bff".into(),
+            dark: true,
+            presentation: PresentationMode::Windowed,
+        };
+
+        assert!(matches!(
+            host.launch_metadata(&request),
+            Err(PluginHostError::NoTrustRoot)
+        ));
+        let embedded_request = LaunchRequest {
+            presentation: PresentationMode::Embedded,
+            ..request
+        };
+        assert!(matches!(
+            host.launch_metadata(&embedded_request),
             Err(PluginHostError::PresentationMismatch { .. })
         ));
         std::fs::remove_dir_all(data_dir).ok();

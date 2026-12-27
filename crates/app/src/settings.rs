@@ -1210,7 +1210,7 @@ fn render_plugins_page(
             div()
                 .text_size(px(12.0))
                 .text_color(rgb(accent))
-                .child(message.clone()),
+                .child(message.localized(&i18n)),
         );
     }
     if let Some(error) = &snapshot.error {

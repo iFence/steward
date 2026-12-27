@@ -633,6 +633,77 @@ fn remove_purges_plugin_state_so_a_reinstall_needs_fresh_consent() {
 }
 
 #[test]
+fn retired_ui_showcase_is_purged_from_every_install_location() {
+    let root = temp_root("retired-ui-showcase");
+    let signer = Signer::with_identity("it.aspirin.ui-showcase", "it.aspirin.*");
+    let store = store(&root, &signer);
+    let first = signer.zip(&root, "1.0.0", 1);
+    store.install(&first).unwrap();
+    let second = signer.zip(&root, "2.0.0", 2);
+    store.install(&second).unwrap();
+
+    let data_dir = root.join("data");
+    let storage = Storage::open_at(&data_dir).unwrap();
+    storage
+        .set_plugin_preference(
+            "it.aspirin.ui-showcase",
+            "title",
+            &serde_json::json!("Legacy Showcase"),
+            1,
+        )
+        .unwrap();
+    let host_storage = data_dir
+        .join(PLUGIN_DATA_DIR)
+        .join("it.aspirin.ui-showcase")
+        .join("steward-host-storage.json");
+    std::fs::create_dir_all(host_storage.parent().unwrap()).unwrap();
+    std::fs::write(&host_storage, b"{\"legacy\":true}").unwrap();
+
+    let legacy = store.plugins_root().join("ui-showcase");
+    std::fs::create_dir_all(&legacy).unwrap();
+    std::fs::write(
+        legacy.join("plugin.json"),
+        br#"{"id":"com.example.ui-showcase","name":"UI Showcase","version":"1.0.0"}"#,
+    )
+    .unwrap();
+
+    let packages = store.marketplace_dir().join("packages");
+    std::fs::create_dir_all(&packages).unwrap();
+    let package = packages.join("ui-showcase.zip");
+    std::fs::copy(&first, &package).unwrap();
+    assert_eq!(store.sync_marketplace().unwrap().entries, 0);
+    assert!(!package.exists());
+
+    let mut purged = store.purge_retired_plugins().unwrap();
+    purged.sort();
+    assert_eq!(
+        purged,
+        vec![
+            "com.example.ui-showcase".to_owned(),
+            "it.aspirin.ui-showcase".to_owned()
+        ]
+    );
+    assert!(store.list_installed().is_empty());
+    assert!(store.history("it.aspirin.ui-showcase").unwrap().is_empty());
+    assert!(!store.plugins_root().join("it.aspirin.ui-showcase").exists());
+    assert!(!legacy.exists());
+    assert!(!data_dir
+        .join("plugin-history")
+        .join("it.aspirin.ui-showcase")
+        .exists());
+    assert!(storage
+        .plugin_preferences("it.aspirin.ui-showcase")
+        .unwrap()
+        .is_empty());
+    assert!(!host_storage.parent().unwrap().exists());
+    assert!(store.marketplace().unwrap().entries.is_empty());
+
+    // A following normal marketplace scan keeps the retired entry absent.
+    assert_eq!(store.sync_marketplace().unwrap().entries, 0);
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
 fn developer_replacement_accepts_the_same_build_without_weakening_verification() {
     let root = temp_root("developer-replace");
     let signer = Signer::new();

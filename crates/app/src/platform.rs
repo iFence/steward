@@ -34,23 +34,25 @@ mod windows {
                 DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
             },
             Gdi::{
-                BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
-                GetMonitorInfoW, GetPixel, MonitorFromPoint, MonitorFromWindow, ReleaseDC,
-                ScreenToClient, SelectObject, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-                SRCCOPY,
+                BitBlt, CreateBitmap, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection,
+                DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, GetPixel, MonitorFromPoint,
+                MonitorFromWindow, ReleaseDC, ScreenToClient, SelectObject, BITMAPINFO,
+                BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HMONITOR, MONITORINFO,
+                MONITOR_DEFAULTTONEAREST, SRCCOPY,
             },
         },
         System::LibraryLoader::{GetProcAddress, LoadLibraryA},
         System::Threading::{AttachThreadInput, GetCurrentThreadId},
-        UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
+        UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI},
         UI::Shell::{DefSubclassProc, SetWindowSubclass},
         UI::WindowsAndMessaging::{
-            DefWindowProcW, GetClientRect, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo,
-            GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
-            SetForegroundWindow, SetWindowPos, ShowWindow, GUITHREADINFO, HTCAPTION,
-            HWND_NOTOPMOST, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            SWP_NOZORDER, SW_HIDE, SW_SHOW, WM_CHAR, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN,
-            WM_SIZE, WM_SYSCHAR,
+            CreateIconIndirect, DefWindowProcW, DestroyIcon, GetClientRect, GetCursorPos,
+            GetForegroundWindow, GetGUIThreadInfo, GetWindowRect, GetWindowThreadProcessId,
+            IsWindowVisible, PostMessageW, SendMessageW, SetForegroundWindow, SetWindowPos,
+            ShowWindow, GUITHREADINFO, HICON, HTCAPTION, HWND_NOTOPMOST, HWND_TOPMOST, ICONINFO,
+            ICON_BIG, ICON_SMALL, ICON_SMALL2, SM_CXICON, SM_CXSMICON, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, WM_CHAR,
+            WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_SETICON, WM_SIZE, WM_SYSCHAR,
         },
     };
 
@@ -152,6 +154,158 @@ mod windows {
             RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as HWND),
             _ => None,
         }
+    }
+
+    pub struct WindowIcon {
+        small: HICON,
+        large: HICON,
+    }
+
+    impl WindowIcon {
+        pub fn from_svg(window: &Window, svg: &str) -> Option<Self> {
+            let hwnd = hwnd(window)?;
+            let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+            let small = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) };
+            let large = unsafe { GetSystemMetricsForDpi(SM_CXICON, dpi) };
+            Self::from_svg_sizes(
+                svg,
+                (if small > 0 { small.clamp(16, 64) } else { 16 }) as u32,
+                (if large > 0 { large.clamp(32, 128) } else { 32 }) as u32,
+            )
+        }
+
+        fn from_svg_sizes(svg: &str, small: u32, large: u32) -> Option<Self> {
+            let renderer = gpui::SvgRenderer::new(std::sync::Arc::new(()));
+            let parsed = renderer.parse_svg(svg.as_bytes()).ok()?;
+            let render = |size: u32| {
+                renderer
+                    .render_parsed(
+                        &parsed,
+                        gpui::SvgSize::ExactSize(gpui::Size::new(
+                            gpui::DevicePixels(size as i32),
+                            gpui::DevicePixels(size as i32),
+                        )),
+                    )
+                    .ok()
+            };
+            let small_image = render(small)?;
+            let large_image = render(large)?;
+            let small_handle = icon_handle(&small_image, small)?;
+            let Some(large_handle) = icon_handle(&large_image, large) else {
+                unsafe {
+                    DestroyIcon(small_handle);
+                }
+                return None;
+            };
+            Some(Self {
+                small: small_handle,
+                large: large_handle,
+            })
+        }
+
+        pub fn apply(&self, window: &Window) {
+            let Some(hwnd) = hwnd(window) else {
+                return;
+            };
+            unsafe {
+                SendMessageW(hwnd, WM_SETICON, ICON_SMALL as WPARAM, self.small as LPARAM);
+                SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    ICON_SMALL2 as WPARAM,
+                    self.small as LPARAM,
+                );
+                SendMessageW(hwnd, WM_SETICON, ICON_BIG as WPARAM, self.large as LPARAM);
+            }
+        }
+    }
+
+    impl Drop for WindowIcon {
+        fn drop(&mut self) {
+            unsafe {
+                if !self.small.is_null() {
+                    DestroyIcon(self.small);
+                }
+                if !self.large.is_null() {
+                    DestroyIcon(self.large);
+                }
+            }
+        }
+    }
+
+    fn icon_handle(image: &gpui::RenderImage, size: u32) -> Option<HICON> {
+        let pixels = image.as_bytes(0)?;
+        let expected = usize::try_from(size)
+            .ok()?
+            .checked_mul(size as usize)?
+            .checked_mul(4)?;
+        if pixels.len() != expected {
+            return None;
+        }
+
+        let bitmap_info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: size as i32,
+                biHeight: size as i32,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut color_bits = std::ptr::null_mut();
+        let color = unsafe {
+            CreateDIBSection(
+                std::ptr::null_mut(),
+                &bitmap_info,
+                DIB_RGB_COLORS,
+                &mut color_bits,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if color.is_null() || color_bits.is_null() {
+            return None;
+        }
+        let row_bytes = size as usize * 4;
+        for row in 0..size as usize {
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    pixels.as_ptr().add(row * row_bytes),
+                    color_bits
+                        .cast::<u8>()
+                        .add((size as usize - 1 - row) * row_bytes),
+                    row_bytes,
+                );
+            }
+        }
+
+        let mask_stride = (size as usize).div_ceil(16) * 2;
+        let mask_bits = vec![0u8; mask_stride * size as usize];
+        let mask =
+            unsafe { CreateBitmap(size as i32, size as i32, 1, 1, mask_bits.as_ptr().cast()) };
+        if mask.is_null() {
+            unsafe {
+                DeleteObject(color);
+            }
+            return None;
+        }
+
+        let icon = unsafe {
+            CreateIconIndirect(&ICONINFO {
+                fIcon: 1,
+                hbmMask: mask,
+                hbmColor: color,
+                ..Default::default()
+            })
+        };
+        unsafe {
+            DeleteObject(mask);
+            DeleteObject(color);
+        }
+        (!icon.is_null()).then_some(icon)
     }
 
     pub fn is_visible(window: &Window) -> bool {
@@ -1074,6 +1228,31 @@ mod windows {
             assert!(!launcher_drag_at(747.0, 30.0, width));
             assert!(!launcher_drag_at(380.0, 64.0, width));
         }
+
+        #[test]
+        fn plugin_svg_icons_create_native_window_icon_handles() {
+            for source in [
+                include_str!("../../../packages/plugins/calendar/plugin.json"),
+                include_str!("../../../packages/plugins/clipboard-history/plugin.json"),
+                include_str!("../../../packages/plugins/git-repos/plugin.json"),
+                include_str!("../../../packages/plugins/local-files/plugin.json"),
+                include_str!("../../../packages/plugins/network-check/plugin.json"),
+                include_str!("../../../packages/plugins/secret-notes/plugin.json"),
+            ] {
+                let manifest: serde_json::Value = serde_json::from_str(source).unwrap();
+                let svg = manifest["icon"].as_str().unwrap();
+                let icon = WindowIcon::from_svg_sizes(svg, 16, 32)
+                    .unwrap_or_else(|| panic!("{} icon should create handles", manifest["id"]));
+                assert!(!icon.small.is_null());
+                assert!(!icon.large.is_null());
+            }
+
+            let fallback = WindowIcon::from_svg_sizes(crate::icons::PLUGIN, 16, 32)
+                .expect("fallback plugin icon should create native handles");
+            assert!(!fallback.small.is_null());
+            assert!(!fallback.large.is_null());
+            assert!(WindowIcon::from_svg_sizes("<svg", 16, 32).is_none());
+        }
     }
 }
 
@@ -1093,6 +1272,16 @@ mod stub {
 
     #[derive(Clone, Copy, Debug)]
     pub struct WindowTarget;
+
+    pub struct WindowIcon;
+
+    impl WindowIcon {
+        pub fn from_svg(_window: &Window, _svg: &str) -> Option<Self> {
+            None
+        }
+
+        pub fn apply(&self, _window: &Window) {}
+    }
 
     pub fn capture(_window: &Window) -> Option<WindowTarget> {
         Some(WindowTarget)

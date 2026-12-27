@@ -198,7 +198,11 @@ fn sync_from_source(store: &PluginStore, source_url: &str) -> Result<RemoteMarke
     {
         anyhow::bail!("marketplace catalog bytes changed without advancing sequence {sequence}");
     }
-    let entries = catalog.into_entries(source_url)?;
+    let entries = catalog
+        .into_entries(source_url)?
+        .into_iter()
+        .filter(|entry| !crate::is_retired_plugin_id(&entry.id))
+        .collect::<Vec<_>>();
     let source_changed = previous_metadata
         .as_ref()
         .is_none_or(|metadata| metadata.source_url != source_url);

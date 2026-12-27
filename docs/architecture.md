@@ -263,7 +263,9 @@ preference schema:
 Supported triggers are command name, longest matching prefix, and regex.
 Protected command metadata selects `windowed` or `embedded` presentation.
 Schema v2 remains readable and defaults to `windowed`; schema v3 is required
-for `embedded`.
+for `embedded`. First-party `it.aspirin.*` commands are policy-pinned to
+`windowed`, including older installed packages that still declare `embedded`,
+so official plugins always open as movable, resizable windows.
 Preference fields support text, boolean, select, folder, and application values.
 Dynamic triggers and inline plugin results no longer exist.
 
@@ -340,8 +342,10 @@ PC-4 adds schema-v3 per-command presentation. `embedded` starts the same
 isolated plugin-host child as `windowed`, but renders a launcher-positioned
 frameless, non-resizable surface. Back, Esc, close, and plugin-requested
 navigation flush a lifecycle event, destroy the child process, and restore
-launcher focus. The design intentionally does not move the QuickJS VM into the
-shell or claim a cross-process render bridge.
+launcher focus. Steward restricts this presentation to third-party commands;
+the first-party namespace always uses normal resizable windows. The design
+intentionally does not move the QuickJS VM into the shell or claim a
+cross-process render bridge.
 
 PDX-3 freezes the command-oriented bridge as the host API `1.x` line. API
 `1.1.0` adds DPAPI-encrypted plugin-private secrets. The contract defines the

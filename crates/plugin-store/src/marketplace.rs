@@ -220,7 +220,7 @@ pub(crate) fn read_index(root: &Path) -> Result<MarketplaceIndex> {
     if !path.exists() {
         return Ok(MarketplaceIndex::default());
     }
-    let index: MarketplaceIndex = serde_json::from_slice(
+    let mut index: MarketplaceIndex = serde_json::from_slice(
         &std::fs::read(&path).with_context(|| format!("read {}", path.display()))?,
     )
     .with_context(|| format!("parse {}", path.display()))?;
@@ -240,6 +240,24 @@ pub(crate) fn read_index(root: &Path) -> Result<MarketplaceIndex> {
             );
         }
     }
+    index
+        .entries
+        .retain(|entry| !crate::is_retired_plugin_id(&entry.id));
+    let mut publisher_counts = BTreeMap::<String, usize>::new();
+    for entry in &index.entries {
+        if !entry.publisher_key_id.is_empty() {
+            *publisher_counts
+                .entry(entry.publisher_key_id.clone())
+                .or_default() += 1;
+        }
+    }
+    index.publishers = publisher_counts
+        .into_iter()
+        .map(|(key_id, package_count)| MarketplacePublisher {
+            key_id,
+            package_count,
+        })
+        .collect();
     Ok(index)
 }
 
@@ -273,6 +291,10 @@ pub(crate) fn sync(store: &PluginStore, public_admission: bool) -> Result<Market
                 continue;
             }
         };
+        if crate::is_retired_plugin_id(&inspection.app_id) {
+            let _ = std::fs::remove_file(&path);
+            continue;
+        }
         if !inspection.installable() {
             errors.push(format!(
                 "{}: package is not structurally trusted and policy-checkable ({})",

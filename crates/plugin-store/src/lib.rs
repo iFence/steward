@@ -64,6 +64,13 @@ pub const MAX_HISTORY_VERSIONS: usize = 5;
 /// Directory under the Steward data directory that holds each plugin's
 /// private host storage, keyed by plugin ID.
 pub const PLUGIN_DATA_DIR: &str = "nsh-data";
+pub const RETIRED_OFFICIAL_PLUGIN_IDS: &[&str] =
+    &["com.example.ui-showcase", "it.aspirin.ui-showcase"];
+
+pub(crate) fn is_retired_plugin_id(plugin_id: &str) -> bool {
+    RETIRED_OFFICIAL_PLUGIN_IDS.contains(&plugin_id)
+}
+
 pub const DEFAULT_REMOTE_MARKETPLACE_URL: &str =
     "https://steward.hiaspirin.cc/data/plugins/catalog.json";
 pub const FALLBACK_REMOTE_MARKETPLACE_URL: &str =
@@ -340,6 +347,23 @@ impl PluginStore {
 
     pub fn remove(&self, plugin_id: &str) -> Result<PluginOperation> {
         store::remove(self, plugin_id)
+    }
+
+    /// Permanently removes retired first-party plugins and every host-owned
+    /// artifact left by an older installation. Normal uninstall intentionally
+    /// keeps package history for rollback, so retired plugins use this
+    /// separate destructive migration.
+    pub fn purge_retired_plugins(&self) -> Result<Vec<String>> {
+        let mut purged = Vec::new();
+        for plugin_id in RETIRED_OFFICIAL_PLUGIN_IDS {
+            if store::purge(self, plugin_id)? {
+                purged.push((*plugin_id).to_owned());
+            }
+        }
+        // Rebuild even when only a stale route-cache row remains from an
+        // interrupted older cleanup.
+        self.refresh_route_cache()?;
+        Ok(purged)
     }
 
     pub fn rollback(&self, plugin_id: &str, version: Option<&str>) -> Result<PluginOperation> {

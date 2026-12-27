@@ -28,6 +28,11 @@ use steward_plugin_store::{
 };
 use steward_storage::{NewCapabilityGrant, Storage};
 
+use crate::{
+    capability_ui::{capability_label, replace_placeholder},
+    i18n::Localization,
+};
+
 const OFFICIAL_PLUGIN_AUTO_UPDATE_SETTING: &str = "plugin_official_auto_update";
 const MARKETPLACE_REFRESH_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -62,7 +67,7 @@ pub(crate) struct PluginManagementSnapshot {
     pub(crate) capabilities: BTreeMap<String, Vec<PluginCapabilitySnapshot>>,
     pub(crate) preferences: BTreeMap<String, BTreeMap<String, Value>>,
     pub(crate) capability_audit: BTreeMap<String, Vec<PluginCapabilityAuditSnapshot>>,
-    pub(crate) message: Option<String>,
+    pub(crate) message: Option<PluginManagementNotice>,
     pub(crate) error: Option<String>,
     pub(crate) marketplace_refresh: Option<MarketplaceRefreshStatus>,
     pub(crate) official_plugin_auto_update: bool,
@@ -73,6 +78,155 @@ pub(crate) enum MarketplaceRefreshStatus {
     Updated,
     UpToDate,
     Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PluginManagementNotice {
+    Operation {
+        action: PluginOperationKind,
+        plugin: String,
+        version: String,
+        added_sensitive_permissions: usize,
+    },
+    CapabilitiesAllowed {
+        plugin: String,
+        count: usize,
+    },
+    CapabilityAllowed {
+        plugin: String,
+        version: String,
+        capability: String,
+    },
+    CapabilityRevoked {
+        plugin: String,
+        version: String,
+        capability: String,
+    },
+    DeveloperReloadRequested {
+        plugin: String,
+    },
+    OfficialAutoUpdateChanged {
+        enabled: bool,
+    },
+    OfficialPluginsAutoUpdated {
+        updated: Vec<String>,
+        deferred: Vec<String>,
+    },
+}
+
+impl PluginManagementNotice {
+    pub(crate) fn localized(&self, i18n: &Localization) -> String {
+        match self {
+            Self::Operation {
+                action,
+                plugin,
+                version,
+                added_sensitive_permissions,
+            } => {
+                let message_id = match action {
+                    PluginOperationKind::Install => "settings-plugin-notice-installed",
+                    PluginOperationKind::Update => "settings-plugin-notice-updated",
+                    PluginOperationKind::Remove => "settings-plugin-notice-removed",
+                    PluginOperationKind::Rollback => "settings-plugin-notice-rolled-back",
+                };
+                let mut message = localized_template(
+                    i18n,
+                    message_id,
+                    &[("plugin", plugin), ("version", version)],
+                );
+                if *added_sensitive_permissions > 0 {
+                    let message_id = if *added_sensitive_permissions == 1 {
+                        "settings-plugin-notice-new-permission-one"
+                    } else {
+                        "settings-plugin-notice-new-permissions-many"
+                    };
+                    let count = added_sensitive_permissions.to_string();
+                    message.push_str(sentence_separator(i18n));
+                    message.push_str(&localized_template(i18n, message_id, &[("count", &count)]));
+                }
+                message
+            }
+            Self::CapabilitiesAllowed { plugin, count } => {
+                let message_id = if *count == 1 {
+                    "settings-plugin-notice-capabilities-allowed-one"
+                } else {
+                    "settings-plugin-notice-capabilities-allowed-many"
+                };
+                let count = count.to_string();
+                localized_template(i18n, message_id, &[("plugin", plugin), ("count", &count)])
+            }
+            Self::CapabilityAllowed {
+                plugin,
+                version,
+                capability,
+            } => localized_template(
+                i18n,
+                "settings-plugin-notice-capability-allowed",
+                &[
+                    ("plugin", plugin),
+                    ("version", version),
+                    ("permission", &capability_label(capability, i18n)),
+                ],
+            ),
+            Self::CapabilityRevoked {
+                plugin,
+                version,
+                capability,
+            } => localized_template(
+                i18n,
+                "settings-plugin-notice-capability-revoked",
+                &[
+                    ("plugin", plugin),
+                    ("version", version),
+                    ("permission", &capability_label(capability, i18n)),
+                ],
+            ),
+            Self::DeveloperReloadRequested { plugin } => localized_template(
+                i18n,
+                "settings-plugin-notice-developer-reload",
+                &[("plugin", plugin)],
+            ),
+            Self::OfficialAutoUpdateChanged { enabled } => i18n.translate(if *enabled {
+                "settings-plugin-notice-auto-update-enabled"
+            } else {
+                "settings-plugin-notice-auto-update-disabled"
+            }),
+            Self::OfficialPluginsAutoUpdated { updated, deferred } => {
+                let mut parts = Vec::new();
+                if !updated.is_empty() {
+                    parts.push(localized_template(
+                        i18n,
+                        "settings-plugin-notice-official-updated",
+                        &[("plugins", &updated.join(", "))],
+                    ));
+                }
+                if !deferred.is_empty() {
+                    parts.push(localized_template(
+                        i18n,
+                        "settings-plugin-notice-official-deferred",
+                        &[("plugins", &deferred.join(", "))],
+                    ));
+                }
+                parts.join(sentence_separator(i18n))
+            }
+        }
+    }
+}
+
+fn sentence_separator(i18n: &Localization) -> &'static str {
+    if i18n.language().starts_with("zh") || i18n.language().starts_with("ja") {
+        ""
+    } else {
+        " "
+    }
+}
+
+fn localized_template(i18n: &Localization, message_id: &str, values: &[(&str, &str)]) -> String {
+    values
+        .iter()
+        .fold(i18n.translate(message_id), |message, (name, value)| {
+            replace_placeholder(message, name, value)
+        })
 }
 
 impl Default for PluginManagementSnapshot {
@@ -168,7 +322,7 @@ impl PluginManagementPort {
                                     let report = auto_update_official_plugins(&store);
                                     (
                                         status,
-                                        report.message(),
+                                        report.notice(),
                                         (!report.failures.is_empty())
                                             .then(|| report.failures.join("; ")),
                                     )
@@ -197,21 +351,21 @@ impl PluginManagementPort {
                     }
                     Command::Install(request) => store
                         .install_from_marketplace_request(&request)
-                        .map(|operation| Some(operation_message(operation))),
+                        .map(|operation| Some(operation_notice(operation))),
                     Command::InstallFromLink(request) => install_from_link(&store, &request)
-                        .map(|operation| Some(operation_message(operation))),
+                        .map(|operation| Some(operation_notice(operation))),
                     Command::InstallPath(path) => {
                         let operation = if store.developer_mode() {
                             store.replace_development(&path)
                         } else {
                             store.install(&path)
                         };
-                        operation.map(|operation| Some(operation_message(operation)))
+                        operation.map(|operation| Some(operation_notice(operation)))
                     }
                     Command::Update(request) => store
                         .update_from_marketplace_request(&request)
-                        .map(|operation| Some(operation_message(operation))),
-                    Command::Remove(plugin_id) => remove_plugin(&store, &plugin_id),
+                        .map(|operation| Some(operation_notice(operation))),
+                    Command::Remove(plugin_id) => remove_plugin(&store, &plugin_id).map(Some),
                     Command::GrantCapability {
                         plugin_id,
                         capability,
@@ -247,7 +401,8 @@ impl PluginManagementPort {
                     Command::SetOfficialPluginAutoUpdate(enabled) => storage
                         .as_ref()
                         .context("plugin settings storage is unavailable")
-                        .and_then(|storage| set_official_plugin_auto_update(storage, enabled)),
+                        .and_then(|storage| set_official_plugin_auto_update(storage, enabled))
+                        .map(Some),
                 };
                 let (message, error) = match outcome {
                     Ok(message) => (message, None),
@@ -401,13 +556,11 @@ impl PluginManagementPort {
         if let Ok(mut state) = self.state.write() {
             state.capabilities = capabilities;
             state.capability_audit = capability_audit;
-            state.message = (!required.is_empty()).then(|| {
-                format!(
-                    "Allowed {} requested capability scope(s) for {}.",
-                    required.len(),
-                    inspection.name
-                )
-            });
+            state.message =
+                (!required.is_empty()).then(|| PluginManagementNotice::CapabilitiesAllowed {
+                    plugin: inspection.name.clone(),
+                    count: required.len(),
+                });
             state.error = None;
         }
         self.revision.fetch_add(1, Ordering::Release);
@@ -487,6 +640,7 @@ impl PluginManagementPort {
             .installed
             .iter()
             .find(|plugin| plugin.manifest.id == plugin_id);
+        let plugin_name = plugin.map(|plugin| plugin.manifest.name.clone());
         let result = plugin
             .context("plugin is not installed")
             .and_then(|plugin| {
@@ -510,7 +664,9 @@ impl PluginManagementPort {
         if let Ok(mut current) = self.state.write() {
             match result {
                 Ok(()) => {
-                    current.message = Some(format!("Queued static reload for {plugin_id}."));
+                    current.message = Some(PluginManagementNotice::DeveloperReloadRequested {
+                        plugin: plugin_name.unwrap_or_else(|| plugin_id.to_owned()),
+                    });
                     current.error = None;
                     current.marketplace_refresh = None;
                 }
@@ -544,7 +700,7 @@ fn publish_snapshot(
     storage: Option<&Storage>,
     state: &Arc<RwLock<PluginManagementSnapshot>>,
     revision: &Arc<AtomicU64>,
-    message: Option<String>,
+    message: Option<PluginManagementNotice>,
     error: Option<String>,
     marketplace_refresh: Option<MarketplaceRefreshStatus>,
 ) {
@@ -763,7 +919,7 @@ fn set_preference(
     plugin_id: &str,
     key: &str,
     value: &Value,
-) -> Result<Option<String>> {
+) -> Result<Option<PluginManagementNotice>> {
     let catalog = store.catalog();
     let plugin = catalog
         .installed
@@ -869,7 +1025,7 @@ fn grant_capability(
     plugin_id: &str,
     capability: &str,
     scope: &str,
-) -> Result<String> {
+) -> Result<PluginManagementNotice> {
     let plugin = store
         .list_installed()
         .into_iter()
@@ -887,7 +1043,7 @@ fn grant_declared_capability(
     inspection: &steward_plugin_store::PackageInspection,
     capability: &str,
     scope: &str,
-) -> Result<String> {
+) -> Result<PluginManagementNotice> {
     if !inspection.installable() {
         anyhow::bail!("plugin '{plugin_id}' does not pass current trust and policy checks");
     }
@@ -919,10 +1075,11 @@ fn grant_declared_capability(
         scope: scope.into(),
         granted_at: unix_seconds(),
     })?;
-    Ok(format!(
-        "Allowed '{capability}' for {} {}.",
-        inspection.name, inspection.version
-    ))
+    Ok(PluginManagementNotice::CapabilityAllowed {
+        plugin: inspection.name.clone(),
+        version: inspection.version.clone(),
+        capability: capability.into(),
+    })
 }
 
 fn revoke_capability(
@@ -931,7 +1088,7 @@ fn revoke_capability(
     plugin_id: &str,
     capability: &str,
     scope: &str,
-) -> Result<String> {
+) -> Result<PluginManagementNotice> {
     let plugin = store
         .list_installed()
         .into_iter()
@@ -949,7 +1106,7 @@ fn revoke_declared_capability(
     inspection: &steward_plugin_store::PackageInspection,
     capability: &str,
     scope: &str,
-) -> Result<String> {
+) -> Result<PluginManagementNotice> {
     let publisher = inspection
         .publisher_key_id
         .as_deref()
@@ -974,10 +1131,11 @@ fn revoke_declared_capability(
     for grant in &grants {
         storage.revoke_capability(grant.id, revoked_at)?;
     }
-    Ok(format!(
-        "Revoked '{capability}' from {} {}. The change applies immediately; future calls are denied.",
-        inspection.name, inspection.version
-    ))
+    Ok(PluginManagementNotice::CapabilityRevoked {
+        plugin: inspection.name.clone(),
+        version: inspection.version.clone(),
+        capability: capability.into(),
+    })
 }
 
 fn unix_seconds() -> i64 {
@@ -994,26 +1152,21 @@ fn unix_millis() -> u64 {
         .unwrap_or_default()
 }
 
-fn operation_message(operation: steward_plugin_store::PluginOperation) -> String {
-    let verb = match operation.action {
-        PluginOperationKind::Install => "Installed",
-        PluginOperationKind::Update => "Updated",
-        PluginOperationKind::Remove => "Removed",
-        PluginOperationKind::Rollback => "Rolled back",
-    };
-    if operation.consent_required {
-        format!(
-            "{verb} {} {}. Review {} new sensitive permission(s); they remain denied until approved.",
-            operation.name,
-            operation.version,
-            operation.added_capabilities.len()
-        )
+fn operation_notice(operation: steward_plugin_store::PluginOperation) -> PluginManagementNotice {
+    let added_sensitive_permissions = if operation.consent_required {
+        operation.added_capabilities.len()
     } else {
-        format!("{verb} {} {}.", operation.name, operation.version)
+        0
+    };
+    PluginManagementNotice::Operation {
+        action: operation.action,
+        plugin: operation.name,
+        version: operation.version,
+        added_sensitive_permissions,
     }
 }
 
-fn remove_plugin(store: &PluginStore, plugin_id: &str) -> Result<Option<String>> {
+fn remove_plugin(store: &PluginStore, plugin_id: &str) -> Result<PluginManagementNotice> {
     let operation = store.remove(plugin_id)?;
     if let Err(error) = crate::plugin_secrets::remove_plugin_secrets(store.data_dir(), plugin_id) {
         tracing::warn!(
@@ -1022,7 +1175,7 @@ fn remove_plugin(store: &PluginStore, plugin_id: &str) -> Result<Option<String>>
             "plugin was removed but its encrypted secret namespace could not be cleaned"
         );
     }
-    Ok(Some(operation_message(operation)))
+    Ok(operation_notice(operation))
 }
 
 fn sync_marketplaces(store: &PluginStore) -> Result<MarketplaceRefreshStatus> {
@@ -1044,16 +1197,15 @@ fn official_plugin_auto_update_enabled(storage: Option<&Storage>) -> bool {
         == Some("true")
 }
 
-fn set_official_plugin_auto_update(storage: &Storage, enabled: bool) -> Result<Option<String>> {
+fn set_official_plugin_auto_update(
+    storage: &Storage,
+    enabled: bool,
+) -> Result<PluginManagementNotice> {
     storage.set_setting(
         OFFICIAL_PLUGIN_AUTO_UPDATE_SETTING,
         if enabled { "true" } else { "false" },
     )?;
-    Ok(Some(if enabled {
-        "Enabled automatic updates for compatible official plugins.".into()
-    } else {
-        "Disabled automatic updates for official plugins.".into()
-    }))
+    Ok(PluginManagementNotice::OfficialAutoUpdateChanged { enabled })
 }
 
 #[derive(Default)]
@@ -1064,21 +1216,13 @@ struct OfficialUpdateReport {
 }
 
 impl OfficialUpdateReport {
-    fn message(&self) -> Option<String> {
-        let mut parts = Vec::new();
-        if !self.updated.is_empty() {
-            parts.push(format!(
-                "Updated official plugins: {}.",
-                self.updated.join(", ")
-            ));
-        }
-        if !self.deferred.is_empty() {
-            parts.push(format!(
-                "Deferred updates that add capabilities: {}.",
-                self.deferred.join(", ")
-            ));
-        }
-        (!parts.is_empty()).then(|| parts.join(" "))
+    fn notice(&self) -> Option<PluginManagementNotice> {
+        (!self.updated.is_empty() || !self.deferred.is_empty()).then(|| {
+            PluginManagementNotice::OfficialPluginsAutoUpdated {
+                updated: self.updated.clone(),
+                deferred: self.deferred.clone(),
+            }
+        })
     }
 }
 
@@ -1202,7 +1346,7 @@ fn set_busy(
     state: &Arc<RwLock<PluginManagementSnapshot>>,
     revision: &Arc<AtomicU64>,
     busy: bool,
-    message: Option<String>,
+    message: Option<PluginManagementNotice>,
     error: Option<String>,
 ) {
     if let Ok(mut current) = state.write() {
@@ -1426,6 +1570,43 @@ mod tests {
         set_official_plugin_auto_update(&storage, false).unwrap();
         assert!(!official_plugin_auto_update_enabled(Some(&storage)));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn management_notices_use_friendly_localized_copy() {
+        let english = Localization::new_with_language(Some("en")).unwrap();
+        let chinese = Localization::new_with_language(Some("zh")).unwrap();
+        let notice = PluginManagementNotice::CapabilitiesAllowed {
+            plugin: "Local Files".into(),
+            count: 7,
+        };
+        let visible = |text: String| text.replace(['\u{2068}', '\u{2069}'], "");
+
+        assert_eq!(
+            visible(notice.localized(&english)),
+            "Allowed all 7 permissions requested by Local Files."
+        );
+        assert_eq!(
+            visible(notice.localized(&chinese)),
+            "已允许 Local Files 使用它请求的 7 项权限。"
+        );
+        assert!(!notice.localized(&english).contains("scope"));
+        assert!(!notice.localized(&chinese).contains("scope"));
+
+        let operation = PluginManagementNotice::Operation {
+            action: PluginOperationKind::Update,
+            plugin: "Local Files".into(),
+            version: "1.4.0".into(),
+            added_sensitive_permissions: 2,
+        };
+        assert_eq!(
+            visible(operation.localized(&english)),
+            "Updated Local Files to 1.4.0. This version adds 2 new sensitive permissions. They stay disabled until you allow them."
+        );
+        assert_eq!(
+            visible(operation.localized(&chinese)),
+            "已将 Local Files 更新到 1.4.0。此版本新增了 2 项敏感权限。在你允许前，它们不会被启用。"
+        );
     }
 
     #[test]

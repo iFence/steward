@@ -1,8 +1,8 @@
 {
   "name": "Clipboard History",
   "id": "it.aspirin.clipboard-history",
-  "version": "0.2.0",
-  "build": 3,
+  "version": "0.2.1",
+  "build": 4,
   "resolve": {
     "alias": {
       "@steward/extension-api": "../../extension-api/src/host.ts"
