@@ -8,12 +8,55 @@ Conventions:
 - The content below the heading is what appears in the GitHub Release body and the in-app update dialog
 - End each version section with `---` or by starting the next version heading
 
+## v0.4.2
+
+- **Plugin detail pages**: The Plugins page now separates **Installed** and
+  **Discover** views. Selecting an installed plugin or marketplace entry opens a
+  detail page where update, reload, removal, permissions, and preferences are
+  reviewed in context. Marketplace plugins are installed only after the user
+  confirms on the detail page; launcher results and `steward://` links open
+  that page instead of installing immediately.
+- **Required preference setup**: Required plugin preferences are marked and
+  surfaced as **Needs setup**. Launching a plugin with missing or invalid
+  required values opens its detail page, and pending permission reviews are
+  also shown directly in the installed list.
+- **Resizable plugin windows**: All official plugins now use ordinary resizable
+  windows, even when an older installed package declares embedded presentation.
+  Each plugin window uses the manifest icon in its title bar and taskbar, with a
+  generic plugin fallback instead of Steward's application icon.
+- **Localized plugin feedback**: Plugin installation, removal, updates,
+  capability changes, reloads, and official auto-update results use clear,
+  localized messages in the selected interface language.
+- **Plugin catalog cleanup**: Retired UI Showcase installations are removed on
+  startup together with package history, preferences, permissions, private
+  data, encrypted secrets, and cached marketplace entries.
+- **Marketplace artifact checksums**: Generated catalog entries now include the
+  plugin archive SHA-256 checksum, matching the published checksum manifest.
+- **Launcher first-frame warmup**: Windows now renders the hidden launcher once
+  off-screen at startup, preventing an unpainted white flash on the first
+  summon while the swapchain, shaders, and glyph atlas initialize.
+- **Launcher reset**: Resetting the launcher now clears the caret and collapsed
+  selection together with the query.
+- **Launcher translucency**: The launcher's frosted glass lets more of the
+  blurred backdrop through over dim content (the scrim floor is now 60%
+  instead of 75%), while the adaptive scrim still darkens the panel over
+  bright backdrops to keep text readable.
+- **Launcher edges**: The faint light strips along the launcher's left, right,
+  and bottom edges are gone. The window's non-client frame is removed via
+  `WM_NCCALCSIZE`, so the Acrylic backdrop ends exactly at the panel edge.
+- **Launcher frosted glass and rounded corners**: The launcher's Acrylic
+  backdrop was hidden behind an opaque theme layer, leaving the panel solid
+  and square. The panel is now genuinely translucent with Windows 11 rounded
+  corners, and the backdrop follows it edge to edge.
+- **Translucent selection**: The selected launcher row is now a translucent
+  wash that follows the frosted panel instead of an opaque gray block. The
+  wash tracks the panel's scrim, brightening slightly over light backdrops
+  so the selection stays readable.
+
+---
+
 ## v0.4.1
 
-- **Localized plugin feedback**: Plugin installation, removal, updates, capability
-  changes, reloads, and official auto-update results now use clear, friendly text
-  in the selected interface language instead of exposing raw internal capability
-  wording.
 - **WinUI 3 Settings redesign**: The Settings window now uses native Windows 11
   Mica, a 236px WinUI navigation rail with colored icon tiles and selection
   indicators, page-level headings, independent setting cards, WinUI switches
@@ -37,14 +80,10 @@ Conventions:
   tree only when Windows reports an active screen reader (with an environment
   override for other assistive technologies). Unrelated UI Automation clients
   can no longer trigger a full accessibility-tree rebuild on every repaint.
-- **Resizable plugin windows**: All official plugins now open in ordinary
-  resizable windows that can be moved, minimized, and switched behind other
-  applications. Steward applies this policy even when an older installed
-  package still declares the embedded presentation. Each plugin window uses
-  the plugin's own manifest icon in its title bar and taskbar, falling back to
-  the generic plugin symbol instead of Steward's application icon. The launcher
-  clears as soon as a windowed plugin starts, and pending launches are
-  processed without waiting for the idle polling interval.
+- **Calendar window**: Calendar now opens in an ordinary resizable window that
+  can be moved, minimized, and switched behind other applications. The launcher
+  clears as soon as a windowed plugin starts, and pending launches are processed
+  without waiting for the idle polling interval.
 - **Launcher caret**: The main launcher input now draws a 2px caret and
   selection highlight with the selected theme accent instead of white or the
   fixed default violet.
@@ -87,10 +126,8 @@ Conventions:
   longer offers Update when the marketplace release belongs to a different
   publisher key; those packages require an explicit remove and reinstall.
 - **Plugin catalog cleanup**: Removed the UI Showcase official example and its
-  marketplace package. Existing installations, retained package history,
-  preferences, permissions, private data, secrets, and cached marketplace
-  entries are automatically purged on startup. The remaining official plugins
-  continue to cover the component behaviors it demonstrated.
+  marketplace package. The remaining official plugins continue to cover the
+  component behaviors it demonstrated.
 - **Online plugin discovery**: Steward now refreshes the remote marketplace at
   startup and includes matching uninstalled stable plugins in launcher search.
   Choosing a result downloads, verifies, and installs that exact release before
@@ -133,21 +170,6 @@ Conventions:
   control plane. Signed packages can be submitted for automated quarantine
   review, manually approved or rejected, published, and withdrawn. Operators
   can also manage ownership disputes and inspect certificates nearing expiry.
-- **Launcher translucency**: The launcher's frosted glass lets more of the
-  blurred backdrop through over dim content (the scrim floor is now 60%
-  instead of 75%), while the adaptive scrim still darkens the panel over
-  bright backdrops to keep text readable.
-- **Launcher edges**: The faint light strips along the launcher's left, right,
-  and bottom edges are gone. The window's non-client frame is removed via
-  `WM_NCCALCSIZE`, so the Acrylic backdrop ends exactly at the panel edge.
-- **Launcher frosted glass and rounded corners**: The launcher's Acrylic
-  backdrop was hidden behind an opaque theme layer, leaving the panel solid
-  and square. The panel is now genuinely translucent with Windows 11 rounded
-  corners, and the backdrop follows it edge to edge.
-- **Translucent selection**: The selected launcher row is now a translucent
-  wash that follows the frosted panel instead of an opaque gray block. The
-  wash tracks the panel's scrim, brightening slightly over light backdrops
-  so the selection stays readable.
 
 ---
 
