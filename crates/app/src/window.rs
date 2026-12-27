@@ -72,7 +72,7 @@ pub(crate) fn open_launcher_window(
         move |window, cx| {
             window.set_window_title("Steward");
             #[cfg(target_os = "windows")]
-            platform::install_launcher_drag(window);
+            platform::install_launcher_chrome(window);
             let activation_services = window_services.clone();
             let view = cx.new(|cx| {
                 let was_active = std::rc::Rc::new(Cell::new(false));
@@ -244,9 +244,6 @@ pub(crate) fn show_launcher_target(
 
 pub(crate) fn resize_launcher(window: &mut Window, height: f32) {
     if (window.viewport_size().height.as_f32() - height).abs() > 1.0 {
-        window.resize(gpui::size(
-            px(LAUNCHER_WIDTH),
-            px(height.max(LAUNCHER_HEIGHT)),
-        ));
+        platform::set_launcher_client_size(window, LAUNCHER_WIDTH, height.max(LAUNCHER_HEIGHT));
     }
 }

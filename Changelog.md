@@ -127,6 +127,9 @@ Conventions:
   blurred backdrop through over dim content (the scrim floor is now 60%
   instead of 75%), while the adaptive scrim still darkens the panel over
   bright backdrops to keep text readable.
+- **Launcher edges**: The faint light strips along the launcher's left, right,
+  and bottom edges are gone. The window's non-client frame is removed via
+  `WM_NCCALCSIZE`, so the Acrylic backdrop ends exactly at the panel edge.
 
 ---
 

@@ -28,10 +28,14 @@ mod windows {
     };
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
-        Graphics::Gdi::{
-            BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
-            GetMonitorInfoW, GetPixel, MonitorFromPoint, MonitorFromWindow, ReleaseDC,
-            ScreenToClient, SelectObject, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST, SRCCOPY,
+        Graphics::{
+            Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE},
+            Gdi::{
+                BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+                GetMonitorInfoW, GetPixel, MonitorFromPoint, MonitorFromWindow, ReleaseDC,
+                ScreenToClient, SelectObject, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+                SRCCOPY,
+            },
         },
         System::LibraryLoader::{GetProcAddress, LoadLibraryA},
         System::Threading::{AttachThreadInput, GetCurrentThreadId},
@@ -41,8 +45,9 @@ mod windows {
             DefWindowProcW, GetClientRect, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo,
             GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
             SetForegroundWindow, SetWindowPos, ShowWindow, GUITHREADINFO, HTCAPTION,
-            HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOW,
-            WM_CHAR, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_SYSCHAR,
+            HWND_NOTOPMOST, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOZORDER, SW_HIDE, SW_SHOW, WM_CHAR, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN,
+            WM_SYSCHAR,
         },
     };
 
@@ -172,17 +177,54 @@ mod windows {
         }
     }
 
-    /// Mark the launcher header outside the search input as a native title-bar
-    /// drag area. NSH's `window_drag` prop currently reaches Windows as
-    /// `HTCLIENT`, so handle the hit test at Steward's window boundary.
-    pub fn install_launcher_drag(window: &Window) {
+    /// Install the launcher's native-only chrome:
+    ///
+    /// - force the dark system material so Acrylic does not pick up a light
+    ///   tint on a light Windows theme;
+    /// - mark the header outside the search input as a drag area (NSH's
+    ///   `window_drag` prop currently reaches Windows as `HTCLIENT`);
+    /// - swallow the non-client frame so the client area covers the whole
+    ///   window (see `WM_NCCALCSIZE` in the subclass below).
+    ///
+    /// GPUI creates `WindowKind::PopUp` as an overlapped `WS_CAPTION` window.
+    /// Although the caption is hidden, Windows reserves non-client strips on
+    /// the left, right and bottom, and DWM paints the Acrylic backdrop across
+    /// the whole window rect, so those strips render as a light edge around
+    /// the panel. Clipping with `SetWindowRgn` does not help: the region clips
+    /// the client content but NOT the DWM-drawn backdrop, which keeps filling
+    /// the full window rect. Removing the non-client area outright is the
+    /// only way to make the backdrop match the panel edge to edge.
+    pub fn install_launcher_chrome(window: &Window) {
         let Some(hwnd) = hwnd(window) else {
             return;
         };
+        force_dark_titlebar(window);
         unsafe {
+            // The native popup border is still visible on some Windows 11
+            // configurations even after GPUI asks DWM to hide it. Reapply the
+            // attribute after the backdrop and titlebar have been configured.
+            let border_color = DWMWA_COLOR_NONE;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR as u32,
+                &border_color as *const _ as *const _,
+                std::mem::size_of_val(&border_color) as u32,
+            );
+
             if SetWindowSubclass(hwnd, Some(launcher_subclass_proc), LAUNCHER_SUBCLASS_ID, 0) == 0 {
                 tracing::warn!("failed to install launcher window subclass");
             }
+            // The window was created with a non-client frame; ask Windows to
+            // recompute it so the subclass' WM_NCCALCSIZE takes effect now.
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
         }
     }
 
@@ -194,6 +236,12 @@ mod windows {
         _subclass_id: usize,
         _reference_data: usize,
     ) -> LRESULT {
+        if message == WM_NCCALCSIZE && wparam != 0 {
+            // Swallow the non-client frame: the client area becomes the whole
+            // window rect, so DWM has no left/right/bottom strips to paint.
+            // Returning 0 keeps the proposed rect (rgrc[0]) as the client.
+            return 0;
+        }
         if message == WM_NCHITTEST {
             let mut point = POINT {
                 x: (lparam as i32 & 0xffff) as i16 as i32,
@@ -708,6 +756,30 @@ mod windows {
         )
     }
 
+    /// Resize the launcher in place so its client area is exactly `width` ×
+    /// `height` logical px. GPUI's own `Window::resize` derives the outer rect
+    /// from border offsets captured at window creation; the launcher's
+    /// subclass strips the non-client frame (see [`install_launcher_chrome`]),
+    /// so those stale offsets would overshoot every resize.
+    pub fn set_launcher_client_size(window: &Window, width: f32, height: f32) {
+        let Some(hwnd) = hwnd(window) else {
+            return;
+        };
+        unsafe {
+            let dpi = GetDpiForWindow(hwnd).max(96);
+            let (width, height) = client_to_window_px(hwnd, width, height, dpi);
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                width,
+                height,
+                SWP_NOMOVE | SWP_NOACTIVATE,
+            );
+        }
+    }
+
     /// Compute where the launcher should sit on `monitor`: sized for `height`
     /// logical px at that monitor's DPI (borders included) and placed by
     /// [`place`]. Returns `(x, y, width_px, height_px, dpi)`.
@@ -1003,6 +1075,11 @@ mod stub {
     /// Native titlebar dark-mode forcing is Windows-only; other platforms
     /// already follow the app theme.
     pub fn force_dark_titlebar(_window: &Window) {}
+
+    /// Non-Windows launchers keep their frame, so GPUI's resize is exact.
+    pub fn set_launcher_client_size(window: &mut Window, width: f32, height: f32) {
+        window.resize(gpui::size(gpui::px(width), gpui::px(height)));
+    }
 
     pub fn supports_mica() -> bool {
         false
