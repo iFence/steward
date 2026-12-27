@@ -224,6 +224,9 @@ pub fn StewardLauncher() -> impl IntoElement {
             if reset_changed {
                 observed_launcher_reset.set(reset_revision);
                 filter("", SelectionMode::Reset);
+                input_ref.set_selection(0, 0);
+                caret_bounds.set(None);
+                caret_collapsed.set(true);
             }
             if focus_changed {
                 observed_launcher_focus.set(focus_revision);
