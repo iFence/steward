@@ -29,7 +29,10 @@ mod windows {
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
         Graphics::{
-            Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE},
+            Dwm::{
+                DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
+                DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+            },
             Gdi::{
                 BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
                 GetMonitorInfoW, GetPixel, MonitorFromPoint, MonitorFromWindow, ReleaseDC,
@@ -47,7 +50,7 @@ mod windows {
             SetForegroundWindow, SetWindowPos, ShowWindow, GUITHREADINFO, HTCAPTION,
             HWND_NOTOPMOST, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
             SWP_NOZORDER, SW_HIDE, SW_SHOW, WM_CHAR, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN,
-            WM_SYSCHAR,
+            WM_SIZE, WM_SYSCHAR,
         },
     };
 
@@ -184,7 +187,9 @@ mod windows {
     /// - mark the header outside the search input as a drag area (NSH's
     ///   `window_drag` prop currently reaches Windows as `HTCLIENT`);
     /// - swallow the non-client frame so the client area covers the whole
-    ///   window (see `WM_NCCALCSIZE` in the subclass below).
+    ///   window (see `WM_NCCALCSIZE` in the subclass below);
+    /// - extend the DWM glass frame across the whole window and round the
+    ///   corners, so the Acrylic backdrop fills the panel edge to edge.
     ///
     /// GPUI creates `WindowKind::PopUp` as an overlapped `WS_CAPTION` window.
     /// Although the caption is hidden, Windows reserves non-client strips on
@@ -194,6 +199,15 @@ mod windows {
     /// the client content but NOT the DWM-drawn backdrop, which keeps filling
     /// the full window rect. Removing the non-client area outright is the
     /// only way to make the backdrop match the panel edge to edge.
+    ///
+    /// Two more DWM details matter here:
+    ///
+    /// - `DWMWA_SYSTEMBACKDROP_TYPE` (set by GPUI for
+    ///   `WindowBackgroundAppearance::Blurred`) only paints the window frame;
+    ///   without `DwmExtendFrameIntoClientArea(-1)` the Acrylic never reaches
+    ///   behind the client area, and the panel reads as a solid dark surface.
+    /// - DWM's corner rounding clips the whole window — content AND backdrop —
+    ///   so `DWMWCP_ROUND` is what gives the panel its rounded corners.
     pub fn install_launcher_chrome(window: &Window) {
         let Some(hwnd) = hwnd(window) else {
             return;
@@ -225,7 +239,36 @@ mod windows {
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
             );
+            apply_launcher_material(hwnd);
         }
+    }
+
+    /// Round the window corners and extend the DWM glass frame across the
+    /// whole window.
+    ///
+    /// - `DWMWCP_ROUND` gives the standard Windows 11 radius; DWM applies it
+    ///   at the composition level, so the Acrylic backdrop is clipped too.
+    /// - `DwmExtendFrameIntoClientArea(-1)` puts GPUI's Acrylic system
+    ///   backdrop (which otherwise paints only the window frame) behind the
+    ///   panel's translucent scrim.
+    ///
+    /// Both are reset by later window-setup steps when applied at creation
+    /// time, so [`apply_exact`] re-applies them on every summon.
+    unsafe fn apply_launcher_material(hwnd: HWND) {
+        let corner_preference = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            &corner_preference as *const _ as *const _,
+            std::mem::size_of_val(&corner_preference) as u32,
+        );
+        let margins = windows_sys::Win32::UI::Controls::MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
     }
 
     unsafe extern "system" fn launcher_subclass_proc(
@@ -241,6 +284,13 @@ mod windows {
             // window rect, so DWM has no left/right/bottom strips to paint.
             // Returning 0 keeps the proposed rect (rgrc[0]) as the client.
             return 0;
+        }
+        if message == WM_SIZE {
+            // A resizing SetWindowPos recalculates the frame and silently
+            // resets DwmExtendFrameIntoClientArea's margins (and on some
+            // builds the corner preference), which would un-frost the panel
+            // every time the result list changes height. Re-apply.
+            apply_launcher_material(hwnd);
         }
         if message == WM_NCHITTEST {
             let mut point = POINT {
@@ -858,6 +908,9 @@ mod windows {
         let (x, y) = place(work, width, height_px);
 
         SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height_px, SWP_NOACTIVATE);
+        // Creation-time application does not survive window setup (see the
+        // helper's comment), so re-apply on every summon.
+        apply_launcher_material(hwnd);
     }
 
     /// Append a one-line snapshot of the summon-time DPI state to

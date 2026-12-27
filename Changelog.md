@@ -130,6 +130,10 @@ Conventions:
 - **Launcher edges**: The faint light strips along the launcher's left, right,
   and bottom edges are gone. The window's non-client frame is removed via
   `WM_NCCALCSIZE`, so the Acrylic backdrop ends exactly at the panel edge.
+- **Launcher frosted glass and rounded corners**: The launcher's Acrylic
+  backdrop was hidden behind an opaque theme layer, leaving the panel solid
+  and square. The panel is now genuinely translucent with Windows 11 rounded
+  corners, and the backdrop follows it edge to edge.
 
 ---
 

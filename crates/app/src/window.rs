@@ -103,8 +103,11 @@ pub(crate) fn open_launcher_window(
             });
             // GPUI Kit dialogs and overlays register as plugins on the base
             // root. The launcher must host them just like Settings, otherwise
-            // capability consent panics when opening its dialog.
-            cx.new(|cx| KitRoot::new(view, window, cx))
+            // capability consent panics when opening its dialog. The Kit root
+            // plugin paints the gpui-component theme background over the whole
+            // window; override it with a transparent one so the Acrylic
+            // backdrop shows through the launcher's translucent scrim.
+            cx.new(|cx| KitRoot::new(view, window, cx).bg(rgb(0x000000).opacity(0.0)))
         },
     );
     cx.spawn(async move |cx| match opening.await {
