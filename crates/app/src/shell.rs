@@ -1579,7 +1579,7 @@ mod tests {
             launcher_open_file: "Open File".into(),
             launcher_open_settings: "Open Settings".into(),
             launcher_open_plugin: "Open Plugin".into(),
-            launcher_install_plugin: "Install Plugin".into(),
+            launcher_install_plugin: "View Plugin".into(),
             launcher_open_location: "Open file location".into(),
             launcher_copy_path: "Copy path".into(),
             launcher_properties: "Properties".into(),

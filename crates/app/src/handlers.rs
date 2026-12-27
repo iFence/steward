@@ -11,6 +11,7 @@ use crate::config::{
     CHECK_UPDATES_SETTING, LANGUAGE_SETTING, SETTINGS_HOTKEY_SETTING, SUMMON_HOTKEY_SETTING,
     THEME_COLOR_SETTING,
 };
+use crate::plugin_management::PluginSettingsFocus;
 use crate::services::{PluginLaunchOutcome, RowAction, WindowCommand};
 use crate::state::{AppState, PluginRuntimeEvent};
 
@@ -24,11 +25,11 @@ pub(crate) fn drain_requests(state: &Rc<RefCell<AppState>>) {
 pub(crate) fn drain_deep_links(cx: &mut AsyncApp, state: &Rc<RefCell<AppState>>) {
     let data_dir = state.borrow().data_dir.clone();
     for request in crate::deep_link::take_pending(&data_dir) {
-        state
-            .borrow()
-            .services
-            .plugin_management()
-            .install_from_link(request);
+        // Nothing installs until the user confirms on the detail page. Refresh
+        // the catalog so a link for a not-yet-cached plugin can resolve.
+        let port = state.borrow().services.plugin_management();
+        port.focus_plugin_settings(PluginSettingsFocus::Marketplace(request));
+        port.sync_marketplace();
         open_settings(cx, state);
         if let Some(handle) = state.borrow().window {
             let _ = handle.update(cx, |_, window, cx| crate::window::hide_window(window, cx));
@@ -781,6 +782,29 @@ fn activate(cx: &mut AsyncApp, state: &Rc<RefCell<AppState>>, action: RowAction)
                 dark: true,
                 presentation,
             };
+            let missing_preferences = state
+                .borrow()
+                .services
+                .plugin_management()
+                .missing_required_preferences(&request.plugin_id)
+                .unwrap_or_default();
+            if !missing_preferences.is_empty() {
+                // Required preferences must be configured before the plugin can
+                // run. Route the user to the plugin's settings detail instead.
+                state
+                    .borrow()
+                    .services
+                    .plugin_management()
+                    .focus_plugin_settings(PluginSettingsFocus::Installed {
+                        plugin_id: request.plugin_id.clone(),
+                    });
+                open_settings(cx, state);
+                if let Some(handle) = state.borrow().window {
+                    let _ =
+                        handle.update(cx, |_, window, cx| crate::window::hide_window(window, cx));
+                }
+                return;
+            }
             match cx
                 .update(|cx| crate::plugin_consent::request_consent_if_needed(cx, state, &request))
             {
@@ -799,7 +823,12 @@ fn activate(cx: &mut AsyncApp, state: &Rc<RefCell<AppState>>, action: RowAction)
             }
         }
         RowAction::InstallPlugin(request) => {
-            state.borrow().services.plugin_management().install(request);
+            // Nothing installs until the user confirms on the detail page.
+            state
+                .borrow()
+                .services
+                .plugin_management()
+                .focus_plugin_settings(PluginSettingsFocus::Marketplace(request));
             open_settings(cx, state);
             if let Some(handle) = state.borrow().window {
                 let _ = handle.update(cx, |_, window, cx| crate::window::hide_window(window, cx));

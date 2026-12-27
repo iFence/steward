@@ -80,6 +80,17 @@ pub(crate) enum MarketplaceRefreshStatus {
     Unavailable,
 }
 
+/// One-shot navigation target for the settings window. Launcher flows write a
+/// focus here; the settings surface consumes it on its next render.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PluginSettingsFocus {
+    /// Open the installed plugin's detail page.
+    Installed { plugin_id: String },
+    /// Open the marketplace entry's detail page so the user can review it
+    /// before installing.
+    Marketplace(MarketplaceRequest),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PluginManagementNotice {
     Operation {
@@ -271,6 +282,10 @@ pub(crate) struct PluginManagementPort {
     revision: Arc<AtomicU64>,
     commands: Option<crossbeam_channel::Sender<Command>>,
     data_dir: Option<PathBuf>,
+    /// Pending settings navigation target. Kept outside the snapshot so
+    /// background snapshot republishing cannot discard it before the settings
+    /// surface consumes it.
+    settings_focus: Arc<RwLock<Option<PluginSettingsFocus>>>,
 }
 
 impl Default for PluginManagementPort {
@@ -280,6 +295,7 @@ impl Default for PluginManagementPort {
             revision: Arc::new(AtomicU64::new(0)),
             commands: None,
             data_dir: None,
+            settings_focus: Arc::new(RwLock::new(None)),
         }
     }
 }
@@ -292,6 +308,7 @@ impl PluginManagementPort {
             revision: Arc::new(AtomicU64::new(0)),
             commands: Some(tx.clone()),
             data_dir: Some(store.data_dir().to_path_buf()),
+            settings_focus: Arc::new(RwLock::new(None)),
         };
         let state = port.state.clone();
         let revision = port.revision.clone();
@@ -351,8 +368,6 @@ impl PluginManagementPort {
                     }
                     Command::Install(request) => store
                         .install_from_marketplace_request(&request)
-                        .map(|operation| Some(operation_notice(operation))),
-                    Command::InstallFromLink(request) => install_from_link(&store, &request)
                         .map(|operation| Some(operation_notice(operation))),
                     Command::InstallPath(path) => {
                         let operation = if store.developer_mode() {
@@ -445,10 +460,6 @@ impl PluginManagementPort {
         self.send(Command::Install(request));
     }
 
-    pub(crate) fn install_from_link(&self, request: MarketplaceRequest) {
-        self.send(Command::InstallFromLink(request));
-    }
-
     pub(crate) fn install_path(&self, path: impl Into<PathBuf>) {
         self.send(Command::InstallPath(path.into()));
     }
@@ -485,6 +496,41 @@ impl PluginManagementPort {
             capability: capability.into(),
             scope: scope.into(),
         });
+    }
+
+    /// Requests that the settings window opens a specific plugin detail page.
+    /// The revision bump makes the main loop refresh open windows so the
+    /// settings surface picks the focus up even when it is already open.
+    pub(crate) fn focus_plugin_settings(&self, focus: PluginSettingsFocus) {
+        if let Ok(mut slot) = self.settings_focus.write() {
+            *slot = Some(focus);
+        }
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn take_settings_focus(&self) -> Option<PluginSettingsFocus> {
+        self.settings_focus
+            .write()
+            .ok()
+            .and_then(|mut slot| slot.take())
+    }
+
+    /// Required preferences that have no valid stored value or default. The
+    /// snapshot's resolved preference map already drops invalid values and
+    /// fills defaults, so a missing key means the user still has to provide
+    /// one before the plugin can run correctly.
+    pub(crate) fn missing_required_preferences(&self, plugin_id: &str) -> Result<Vec<String>> {
+        let current = self.snapshot();
+        let plugin = current
+            .catalog
+            .installed
+            .iter()
+            .find(|plugin| plugin.manifest.id == plugin_id)
+            .with_context(|| format!("plugin '{plugin_id}' is not installed"))?;
+        Ok(missing_required_fields(
+            &plugin.manifest.preferences,
+            current.preferences.get(plugin_id),
+        ))
     }
 
     pub(crate) fn missing_launch_capabilities(
@@ -760,7 +806,6 @@ fn publisher_snapshots(store: &PluginStore) -> BTreeMap<String, PluginPublisherS
 enum Command {
     SyncMarketplace,
     Install(MarketplaceRequest),
-    InstallFromLink(MarketplaceRequest),
     InstallPath(PathBuf),
     Update(MarketplaceRequest),
     Remove(String),
@@ -782,25 +827,30 @@ enum Command {
     SetOfficialPluginAutoUpdate(bool),
 }
 
-fn install_from_link(
-    store: &PluginStore,
-    request: &MarketplaceRequest,
-) -> Result<steward_plugin_store::PluginOperation> {
-    if let Err(error) = store.sync_remote_marketplace() {
-        let cached = store
-            .marketplace()
-            .map(|index| {
-                index
-                    .entries
-                    .iter()
-                    .any(|entry| entry.id == request.plugin_id)
-            })
-            .unwrap_or(false);
-        if !cached {
-            return Err(error).context("refresh the remote marketplace for a Steward link");
-        }
-    }
-    store.install_from_marketplace_request(request)
+/// Required preference keys without a valid value. `resolved` is the resolved
+/// preference map from the snapshot (defaults applied, invalid values dropped)
+/// or a UI draft overlay; either way, values that fail validation count as
+/// missing because they never reach the plugin.
+pub(crate) fn missing_required_fields(
+    manifest_preferences: &steward_plugin_registry::PluginPreferences,
+    resolved: Option<&BTreeMap<String, Value>>,
+) -> Vec<String> {
+    manifest_preferences
+        .fields
+        .iter()
+        .filter(|field| field.required)
+        .filter(|field| {
+            resolved
+                .and_then(|values| values.get(&field.key))
+                .filter(|value| {
+                    manifest_preferences
+                        .validate_value(&field.key, value)
+                        .is_ok()
+                })
+                .is_none()
+        })
+        .map(|field| field.key.clone())
+        .collect()
 }
 
 fn capability_snapshots(
@@ -1827,6 +1877,7 @@ mod tests {
             revision: Arc::new(AtomicU64::new(0)),
             commands: None,
             data_dir: Some(dir.clone()),
+            settings_focus: Arc::new(RwLock::new(None)),
         };
 
         let missing = port
@@ -1878,5 +1929,103 @@ mod tests {
                 .and_then(|values| values.get("workspace")),
             Some(&serde_json::json!("relative/path"))
         );
+    }
+
+    fn port_with_preferences(
+        preferences_json: serde_json::Value,
+        resolved: BTreeMap<String, Value>,
+    ) -> PluginManagementPort {
+        let mut catalog = catalog();
+        catalog.installed[0].manifest.preferences =
+            serde_json::from_value(preferences_json).unwrap();
+        let port = PluginManagementPort::default();
+        if let Ok(mut state) = port.state.write() {
+            state.catalog = catalog;
+            state
+                .preferences
+                .insert("com.example.test".to_owned(), resolved);
+        }
+        port
+    }
+
+    #[test]
+    fn required_preferences_without_values_are_reported_missing() {
+        let port = port_with_preferences(
+            serde_json::json!({
+                "schemaVersion": 1,
+                "fields": [
+                    { "key": "token", "title": "Token", "type": "text", "required": true },
+                    { "key": "note", "title": "Note", "type": "text" }
+                ]
+            }),
+            BTreeMap::new(),
+        );
+
+        assert_eq!(
+            port.missing_required_preferences("com.example.test")
+                .unwrap(),
+            vec!["token".to_owned()]
+        );
+    }
+
+    #[test]
+    fn defaulted_or_filled_required_preferences_are_not_missing() {
+        let port = port_with_preferences(
+            serde_json::json!({
+                "schemaVersion": 1,
+                "fields": [
+                    {
+                        "key": "withDefault",
+                        "title": "With Default",
+                        "type": "text",
+                        "required": true,
+                        "default": "preset"
+                    },
+                    { "key": "filled", "title": "Filled", "type": "text", "required": true }
+                ]
+            }),
+            BTreeMap::from([
+                ("withDefault".to_owned(), serde_json::json!("preset")),
+                ("filled".to_owned(), serde_json::json!("value")),
+            ]),
+        );
+
+        assert!(port
+            .missing_required_preferences("com.example.test")
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn invalid_drafts_do_not_satisfy_required_preferences() {
+        let port = port_with_preferences(
+            serde_json::json!({
+                "schemaVersion": 1,
+                "fields": [
+                    { "key": "token", "title": "Token", "type": "text", "required": true }
+                ]
+            }),
+            BTreeMap::from([("token".to_owned(), serde_json::json!("   "))]),
+        );
+
+        assert_eq!(
+            port.missing_required_preferences("com.example.test")
+                .unwrap(),
+            vec!["token".to_owned()]
+        );
+    }
+
+    #[test]
+    fn settings_focus_is_delivered_once() {
+        let port = PluginManagementPort::default();
+        let request =
+            MarketplaceRequest::exact("com.example.test", "1.2.3", 1, MarketplaceChannel::Stable);
+        port.focus_plugin_settings(PluginSettingsFocus::Marketplace(request.clone()));
+
+        assert_eq!(
+            port.take_settings_focus(),
+            Some(PluginSettingsFocus::Marketplace(request))
+        );
+        assert_eq!(port.take_settings_focus(), None);
     }
 }
