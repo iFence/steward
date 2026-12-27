@@ -7,10 +7,11 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Path = (Resolve-Path -LiteralPath $Path).Path
-$roots = @(
-    Get-Content -Raw -Encoding UTF8 -LiteralPath $Path |
-        ConvertFrom-Json
-)
+$roots = Get-Content -Raw -Encoding UTF8 -LiteralPath $Path |
+    ConvertFrom-Json
+if ($roots -is [string]) {
+    $roots = @($roots)
+}
 if ($roots.Count -eq 0) {
     throw "NSH trust-root file is empty: $Path"
 }
