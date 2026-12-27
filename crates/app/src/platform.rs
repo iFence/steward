@@ -36,9 +36,9 @@ mod windows {
             Gdi::{
                 BitBlt, CreateBitmap, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection,
                 DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, GetPixel, MonitorFromPoint,
-                MonitorFromWindow, ReleaseDC, ScreenToClient, SelectObject, BITMAPINFO,
-                BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HMONITOR, MONITORINFO,
-                MONITOR_DEFAULTTONEAREST, SRCCOPY,
+                MonitorFromWindow, RedrawWindow, ReleaseDC, ScreenToClient, SelectObject,
+                BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HMONITOR, MONITORINFO,
+                MONITOR_DEFAULTTONEAREST, RDW_INVALIDATE, RDW_UPDATENOW, SRCCOPY,
             },
         },
         System::LibraryLoader::{GetProcAddress, LoadLibraryA},
@@ -51,8 +51,9 @@ mod windows {
             IsWindowVisible, PostMessageW, SendMessageW, SetForegroundWindow, SetWindowPos,
             ShowWindow, GUITHREADINFO, HICON, HTCAPTION, HWND_NOTOPMOST, HWND_TOPMOST, ICONINFO,
             ICON_BIG, ICON_SMALL, ICON_SMALL2, SM_CXICON, SM_CXSMICON, SWP_FRAMECHANGED,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, WM_CHAR,
-            WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_SETICON, WM_SIZE, WM_SYSCHAR,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNA,
+            WM_CHAR, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_SETICON, WM_SIZE,
+            WM_SYSCHAR,
         },
     };
 
@@ -331,6 +332,43 @@ mod windows {
     pub fn hide_target(target: WindowTarget) {
         unsafe {
             ShowWindow(target.0, SW_HIDE);
+        }
+    }
+
+    /// Pre-render the launcher off-screen so the first real summon does not
+    /// flash. GPUI's frame scheduler skips hidden windows entirely, so without
+    /// this the launcher's first frame — D3D device and swapchain warmup,
+    /// shader pipeline compilation, glyph atlas allocation — renders only
+    /// after `ShowWindow`, leaving the window visible but unpainted (white)
+    /// for the duration. Showing the window far off-screen without activation
+    /// makes it presentable to the scheduler, forcing one synchronous paint;
+    /// hiding it again right after keeps the presented content warm, so the
+    /// first on-screen summon re-presents in milliseconds.
+    ///
+    /// Must run outside any GPUI window update: the paint below dispatches
+    /// GPUI's frame callback synchronously, which needs the app context.
+    pub fn warm_up_target(target: WindowTarget) {
+        let hwnd = target.0;
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                -32000,
+                -32000,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            ShowWindow(hwnd, SW_SHOWNA);
+            // ShowWindow only paints already-invalid regions; force one full
+            // synchronous paint so GPUI draws and presents the first frame.
+            RedrawWindow(
+                hwnd,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                RDW_INVALIDATE | RDW_UPDATENOW,
+            );
+            ShowWindow(hwnd, SW_HIDE);
         }
     }
 
@@ -1302,6 +1340,10 @@ mod stub {
     pub fn hide_target(_target: WindowTarget) {
         WINDOW_VISIBLE.store(false, Ordering::Relaxed);
     }
+
+    /// Off-screen first-frame warmup is a Windows swapchain workaround; other
+    /// platforms present hidden windows without flashing.
+    pub fn warm_up_target(_target: WindowTarget) {}
 
     pub fn show(window: &Window, width: f32, height: f32) -> Option<f32> {
         show_target(capture(window)?, width, height)

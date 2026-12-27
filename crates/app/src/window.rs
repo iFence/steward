@@ -119,15 +119,20 @@ pub(crate) fn open_launcher_window(
                 state.window = Some(handle);
                 std::mem::take(&mut state.reveal_launcher_when_opened)
             });
-            if reveal {
-                services.request_launcher_reset();
-                let target = handle
-                    .update(cx, |_, window, _| platform::capture(window))
-                    .ok()
-                    .flatten();
-                if let Some(target) = target {
+            let target = handle
+                .update(cx, |_, window, _| platform::capture(window))
+                .ok()
+                .flatten();
+            if let Some(target) = target {
+                if reveal {
+                    services.request_launcher_reset();
                     show_launcher_target(target, LAUNCHER_HEIGHT, &services);
                     cx.update(|cx| cx.activate(true));
+                } else {
+                    // The window stays hidden until the first summon. Draw its
+                    // first frame off-screen now so that summon does not flash
+                    // an unpainted (white) surface.
+                    platform::warm_up_target(target);
                 }
             }
         }
