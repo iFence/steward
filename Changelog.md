@@ -123,6 +123,10 @@ Conventions:
   control plane. Signed packages can be submitted for automated quarantine
   review, manually approved or rejected, published, and withdrawn. Operators
   can also manage ownership disputes and inspect certificates nearing expiry.
+- **Launcher translucency**: The launcher's frosted glass lets more of the
+  blurred backdrop through over dim content (the scrim floor is now 60%
+  instead of 75%), while the adaptive scrim still darkens the panel over
+  bright backdrops to keep text readable.
 
 ---
 

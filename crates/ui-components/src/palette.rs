@@ -19,10 +19,11 @@ pub const BACKGROUND: u32 = 0x202024;
 /// Base surface for the opaque settings window.
 pub const SETTINGS_BACKGROUND: u32 = 0x1e1e1f;
 /// Opacity at which translucent launcher surfaces paint [`BACKGROUND`] over
-/// the window's blurred backdrop. The 0.75 floor keeps text comfortably
-/// readable while retaining a visible Acrylic/vibrancy blur. This is the floor
-/// for the adaptive scrim (see [`SCRIM_ALPHA_MAX`]).
-pub const SCRIM_ALPHA: f32 = 0.75;
+/// the window's blurred backdrop. The 0.60 floor keeps text readable while
+/// leaving enough of the Acrylic/vibrancy blur visible for the surface to read
+/// as frosted glass. This is the floor for the adaptive scrim (see
+/// [`SCRIM_ALPHA_MAX`]).
+pub const SCRIM_ALPHA: f32 = 0.60;
 /// Ceiling for the adaptive scrim. Over a bright backdrop the launcher raises
 /// its scrim toward this value (see `adaptive_scrim_alpha` in the app); past
 /// it the backdrop contributes so little that the bar reads as a solid panel

@@ -27,10 +27,11 @@ The product's performance target is:
 ## Launcher Surface
 
 The launcher uses a dark, blurred Acrylic/vibrancy surface. Its scrim is at
-least 75% opaque so panel text stays legible while some backdrop blur remains,
-and it adapts up to 90% opacity when the sampled backdrop is bright. On Windows
-11 22H2 and newer, Settings uses a native Mica backdrop with translucent WinUI
-cards and a dark silhouette; older systems fall back to an opaque dark surface.
+least 60% opaque so panel text stays legible while the backdrop blur remains
+clearly visible, and it adapts up to 90% opacity when the sampled backdrop is
+bright. On Windows 11 22H2 and newer, Settings uses a native Mica backdrop
+with translucent WinUI cards and a dark silhouette; older systems fall back to
+an opaque dark surface.
 
 Every launcher result has an icon. Applications, files, and Windows Settings
 use their native Windows shell icons when available. Plugins use the inline SVG
