@@ -56,3 +56,22 @@ pub const SUMMON_HOTKEY_SETTING: &str = "summon_hotkey";
 pub const SETTINGS_HOTKEY_SETTING: &str = "settings_hotkey";
 /// Storage key for checking GitHub Releases when Steward starts.
 pub const CHECK_UPDATES_SETTING: &str = "check_updates_on_startup";
+/// Storage key for the launcher's last height (logical pixels). Persisted on
+/// hide so the window can be created at the size the result list will need:
+/// a visible grow after show would expose unpainted swapchain area as a white
+/// flash on the transparent window.
+pub const LAUNCHER_HEIGHT_SETTING: &str = "launcher_height";
+/// Upper clamp for the persisted launcher height (the result list caps at
+/// `MAX_VISIBLE_ROWS`, so anything larger is stale data).
+pub const MAX_LAUNCHER_HEIGHT: f32 = 480.0;
+
+/// The launcher height persisted from the previous session, clamped to sane
+/// bounds, or [`LAUNCHER_HEIGHT`] when nothing was stored yet.
+pub fn persisted_launcher_height(storage: &steward_storage::Storage) -> f32 {
+    storage
+        .get_setting(LAUNCHER_HEIGHT_SETTING)
+        .and_then(|value| value.parse::<f32>().ok())
+        .filter(|height| height.is_finite())
+        .map(|height| height.clamp(LAUNCHER_HEIGHT, MAX_LAUNCHER_HEIGHT))
+        .unwrap_or(LAUNCHER_HEIGHT)
+}

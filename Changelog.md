@@ -32,9 +32,11 @@ Conventions:
   data, encrypted secrets, and cached marketplace entries.
 - **Marketplace artifact checksums**: Generated catalog entries now include the
   plugin archive SHA-256 checksum, matching the published checksum manifest.
-- **Launcher first-frame warmup**: Windows now renders the hidden launcher once
-  off-screen at startup, preventing an unpainted white flash on the first
-  summon while the swapchain, shaders, and glyph atlas initialize.
+- **Launcher first-frame stability**: Windows now renders the hidden launcher
+  once off-screen at startup, preventing an unpainted white flash on the first
+  summon while the swapchain, shaders, and glyph atlas initialize. Steward also
+  remembers the last-used launcher height and creates the window at that size,
+  avoiding a visible jump from short to tall on startup.
 - **Launcher reset**: Resetting the launcher now clears the caret and collapsed
   selection together with the query.
 - **Launcher translucency**: The launcher's frosted glass lets more of the

@@ -245,13 +245,14 @@ fn main() {
     }
     let clipboard_watcher = clipboard_history::ClipboardWatcher::spawn(data_dir.clone());
 
+    let launcher_height = config::persisted_launcher_height(&storage.borrow());
     let state = Rc::new(RefCell::new(AppState {
         data_dir: data_dir.clone(),
         services: services.clone(),
         window: None,
         launcher_window_opening: false,
         reveal_launcher_when_opened: false,
-        launcher_height: config::LAUNCHER_HEIGHT,
+        launcher_height,
         settings_window: None,
         settings_window_opening: false,
         storage,

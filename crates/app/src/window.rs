@@ -37,7 +37,14 @@ pub(crate) fn open_launcher_window(
     services: Arc<AppServices>,
     data_dir: std::path::PathBuf,
 ) {
-    let bounds = Bounds::centered(None, size(px(LAUNCHER_WIDTH), px(LAUNCHER_HEIGHT)), cx);
+    // Create at the last-used height: a window that later grows while visible
+    // exposes unpainted swapchain area as a white flash on the transparent
+    // panel. The post-reset resize becomes a no-op when the height matches.
+    let bounds = Bounds::centered(
+        None,
+        size(px(LAUNCHER_WIDTH), px(state.borrow().launcher_height)),
+        cx,
+    );
     let show_on_start = std::env::var_os("STEWARD_SHOW_ON_START").is_some();
     {
         let mut state = state.borrow_mut();
@@ -126,7 +133,8 @@ pub(crate) fn open_launcher_window(
             if let Some(target) = target {
                 if reveal {
                     services.request_launcher_reset();
-                    show_launcher_target(target, LAUNCHER_HEIGHT, &services);
+                    let height = cx.update(|_| state.borrow().launcher_height);
+                    show_launcher_target(target, height, &services);
                     cx.update(|cx| cx.activate(true));
                 } else {
                     // The window stays hidden until the first summon. Draw its

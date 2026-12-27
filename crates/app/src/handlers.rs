@@ -912,6 +912,17 @@ fn hide_launcher(cx: &mut App, state: &Rc<RefCell<AppState>>) {
     if let Some(handle) = state.borrow().window {
         let _ = handle.update(cx, |_, window, cx| crate::window::hide_window(window, cx));
     }
+    // Remember the height for the next session: the window can then be
+    // created at full size instead of growing visibly after the first show.
+    let height = state.borrow().launcher_height;
+    if let Err(error) = state
+        .borrow()
+        .storage
+        .borrow()
+        .set_setting(crate::config::LAUNCHER_HEIGHT_SETTING, &height.to_string())
+    {
+        error!(error = %format!("{error:#}"), "persist launcher height");
+    }
 }
 
 fn report_launch_failure(
