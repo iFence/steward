@@ -106,6 +106,7 @@ pub(crate) struct PluginProcess {
     containment: PluginProcessContainment,
     session_id: PluginSessionId,
     healthy: Arc<AtomicBool>,
+    expected_exit: Arc<AtomicBool>,
     failure_reported: Arc<AtomicBool>,
     pipe_closed: Arc<AtomicBool>,
     request: LaunchRequest,
@@ -150,11 +151,43 @@ impl PluginProcess {
             );
             return self.fail_once(PluginErrorCode::ResourceLimit, error);
         }
+        if self.expected_exit.load(Ordering::Acquire) {
+            return match self.child.try_wait() {
+                Ok(Some(_)) => PluginProcessExit::Clean,
+                Ok(None) if self.pipe_closed.load(Ordering::Acquire) => {
+                    let _ = self.child.kill();
+                    let _ = self.child.wait();
+                    PluginProcessExit::Clean
+                }
+                Ok(None) => PluginProcessExit::Running,
+                Err(error) => self.fail_once(
+                    PluginErrorCode::RuntimeError,
+                    format!("inspect closing plugin host process: {error}"),
+                ),
+            };
+        }
         if self.pipe_closed.load(Ordering::Acquire)
             && !self.failure_reported.load(Ordering::Acquire)
         {
-            let _ = self.child.kill();
-            let status = self.child.wait().ok();
+            let status = match self.child.try_wait() {
+                Ok(Some(status)) => Some(status),
+                Ok(None) => {
+                    let _ = self.child.kill();
+                    self.child.wait().ok()
+                }
+                Err(error) => {
+                    return self.fail_once(
+                        PluginErrorCode::RuntimeError,
+                        format!("inspect plugin host process after event pipe closed: {error}"),
+                    );
+                }
+            };
+            if status
+                .as_ref()
+                .is_some_and(std::process::ExitStatus::success)
+            {
+                return PluginProcessExit::Clean;
+            }
             let (resource_limit, error) =
                 self.containment.describe_exit(status, "event pipe closed");
             let code = if resource_limit {
@@ -497,6 +530,13 @@ fn send_process_action(
         .lock()
         .map_err(|_| std::io::Error::other("plugin control pipe lock is poisoned"))?;
     write_json_line(&mut *input, &command)
+}
+
+fn presentation_expects_exit(event: &PluginPresentationEvent) -> bool {
+    matches!(
+        event,
+        PluginPresentationEvent::Back | PluginPresentationEvent::Close
+    )
 }
 
 struct PluginFrameView {
@@ -1871,17 +1911,17 @@ fn run_child_window(
                             if shown.is_ok() {
                                 cx.update(|cx| cx.activate(true));
                             }
-                            let close_events = events.clone();
-                            cx.update(|cx| {
-                                cx.on_window_closed(move |_, _| {
-                                    close_events.presentation_and_flush(
-                                        session_id,
-                                        PluginPresentationEvent::Close,
-                                    );
-                                })
-                                .detach();
-                            });
                         }
+                        let close_events = events.clone();
+                        cx.update(|cx| {
+                            cx.on_window_closed(move |_, _| {
+                                close_events.presentation_and_flush(
+                                    session_id,
+                                    PluginPresentationEvent::Close,
+                                );
+                            })
+                            .detach();
+                        });
 
                         let timeout_events = events.clone();
                         let timeout_first_frame = first_frame_reported.clone();
@@ -2318,6 +2358,7 @@ fn spawn_process(
     let input = Arc::new(Mutex::new(input));
 
     let healthy = Arc::new(AtomicBool::new(false));
+    let expected_exit = Arc::new(AtomicBool::new(false));
     let failure_reported = Arc::new(AtomicBool::new(false));
     let pipe_closed = Arc::new(AtomicBool::new(false));
     let policy = containment.policy();
@@ -2347,6 +2388,7 @@ fn spawn_process(
             command_input: input.clone(),
             events,
             healthy: healthy.clone(),
+            expected_exit: expected_exit.clone(),
             failure_reported: failure_reported.clone(),
             pipe_closed: pipe_closed.clone(),
         },
@@ -2357,6 +2399,7 @@ fn spawn_process(
         containment,
         session_id,
         healthy,
+        expected_exit,
         failure_reported,
         pipe_closed,
         request,
@@ -2374,6 +2417,7 @@ struct ProcessEventContext {
     command_input: Arc<Mutex<ChildStdin>>,
     events: crossbeam_channel::Sender<PluginRuntimeEvent>,
     healthy: Arc<AtomicBool>,
+    expected_exit: Arc<AtomicBool>,
     failure_reported: Arc<AtomicBool>,
     pipe_closed: Arc<AtomicBool>,
 }
@@ -2390,6 +2434,7 @@ fn spawn_event_reader(output: std::process::ChildStdout, context: ProcessEventCo
         command_input,
         events,
         healthy,
+        expected_exit,
         failure_reported,
         pipe_closed,
     } = context;
@@ -2610,6 +2655,9 @@ fn spawn_event_reader(output: std::process::ChildStdout, context: ProcessEventCo
                             );
                             return;
                         }
+                        if presentation_expects_exit(&event) {
+                            expected_exit.store(true, Ordering::Release);
+                        }
                         let _ = events.send(PluginRuntimeEvent::Presentation {
                             plugin_id: plugin_id.clone(),
                             session_id,
@@ -2753,6 +2801,101 @@ pub(crate) fn broadcast_theme(state: &Rc<RefCell<AppState>>, accent: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_back_and_close_events_expect_a_process_exit() {
+        assert!(presentation_expects_exit(&PluginPresentationEvent::Back));
+        assert!(presentation_expects_exit(&PluginPresentationEvent::Close));
+        assert!(!presentation_expects_exit(
+            &PluginPresentationEvent::VisibilityChanged { visible: false }
+        ));
+        assert!(!presentation_expects_exit(
+            &PluginPresentationEvent::TitleChanged {
+                title: "Calendar".into(),
+            }
+        ));
+    }
+
+    #[cfg(target_os = "windows")]
+    fn simulated_plugin_process(
+        mut child: Child,
+        containment: PluginProcessContainment,
+        expected_exit: bool,
+        pipe_closed: bool,
+    ) -> PluginProcess {
+        let input = Arc::new(Mutex::new(child.stdin.take().expect("test child stdin")));
+        PluginProcess {
+            child,
+            input,
+            containment,
+            session_id: 1,
+            healthy: Arc::new(AtomicBool::new(true)),
+            expected_exit: Arc::new(AtomicBool::new(expected_exit)),
+            failure_reported: Arc::new(AtomicBool::new(false)),
+            pipe_closed: Arc::new(AtomicBool::new(pipe_closed)),
+            request: LaunchRequest {
+                plugin_id: "com.example.calendar".into(),
+                command: "open".into(),
+                title: "Calendar".into(),
+                input: String::new(),
+                locale: "zh".into(),
+                accent: "#863bff".into(),
+                dark: true,
+                presentation: PresentationMode::Windowed,
+            },
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn expected_window_close_is_cleaned_without_a_runtime_failure() {
+        use std::os::windows::process::CommandExt;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let child = Command::new("powershell.exe")
+            .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 30"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .expect("spawn a child to simulate a closing plugin host");
+        let containment = PluginProcessContainment::attach(child.id())
+            .expect("attach plugin containment to the test child");
+        let mut process = simulated_plugin_process(child, containment, true, true);
+
+        assert!(matches!(process.poll_exit(), PluginProcessExit::Clean));
+        assert!(process.child.try_wait().unwrap().is_some());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn successful_exit_after_event_pipe_close_is_not_a_runtime_failure() {
+        use std::os::windows::io::AsRawHandle;
+        use std::os::windows::process::CommandExt;
+
+        use windows_sys::Win32::System::Threading::WaitForSingleObject;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const WAIT_OBJECT_0: u32 = 0;
+
+        let child = Command::new("cmd.exe")
+            .args(["/C", "exit", "0"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .expect("spawn a child that exits without an error");
+        let containment = PluginProcessContainment::attach(child.id())
+            .expect("attach plugin containment to the exiting test child");
+        let waited = unsafe { WaitForSingleObject(child.as_raw_handle().cast(), 5_000) };
+        assert_eq!(waited, WAIT_OBJECT_0);
+        let mut process = simulated_plugin_process(child, containment, false, true);
+
+        assert!(matches!(process.poll_exit(), PluginProcessExit::Clean));
+    }
 
     #[test]
     fn windowed_plugins_use_normal_resizable_windows() {

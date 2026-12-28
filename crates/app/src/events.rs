@@ -32,6 +32,10 @@ pub(crate) fn spawn(state: Rc<RefCell<AppState>>, cx: &mut App) -> anyhow::Resul
     cx.spawn(async move |cx| loop {
         state.borrow_mut().search.borrow_mut().poll();
         handlers::drain_plugin_launches(cx, &state);
+        // A plugin that closes its last window sends Close/Back before its
+        // event pipe reaches EOF. Consume those lifecycle events first so the
+        // process cleanup below cannot discard the launcher handoff.
+        handlers::drain_plugin_events(cx, &state);
         crate::plugin_window::poll_processes(&state);
         handlers::drain_plugin_events(cx, &state);
         handlers::drain_requests(&state);
