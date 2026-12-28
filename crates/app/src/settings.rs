@@ -131,16 +131,6 @@ impl SettingsPageKind {
         }
     }
 
-    fn description_key(self) -> &'static str {
-        match self {
-            Self::General => "settings-general-description",
-            Self::Appearance => "settings-appearance-description",
-            Self::Shortcuts => "settings-hotkeys-description",
-            Self::Plugins => "settings-plugins-description",
-            Self::About => "settings-about-description",
-        }
-    }
-
     fn icon_data(self) -> &'static [u8] {
         match self {
             Self::General => include_bytes!("../../../assets/icons/settings-general.svg"),
@@ -264,6 +254,17 @@ fn settings_disabled_foreground() -> gpui::Rgba {
     rgb(0xffffff).opacity(0.64)
 }
 
+fn without_trailing_sentence_period(text: &str) -> String {
+    let text = text.trim();
+    if let Some(text) = text.strip_suffix('。') {
+        text.to_owned()
+    } else if text.ends_with('.') && !text.ends_with("...") {
+        text[..text.len() - 1].to_owned()
+    } else {
+        text.to_owned()
+    }
+}
+
 fn settings_card(
     id: impl Into<gpui::ElementId>,
     title: SharedString,
@@ -280,6 +281,8 @@ fn settings_card_with_badge(
     description: Option<SharedString>,
     control: impl IntoElement,
 ) -> impl IntoElement {
+    let description = description
+        .map(|description| SharedString::from(without_trailing_sentence_period(&description)));
     let min_height = if description.is_some() { 64.0 } else { 50.0 };
     let accessibility_label = description.as_ref().map_or_else(
         || title.clone(),
@@ -786,6 +789,14 @@ impl StewardSettings {
                 self.plugin_detail = Some(PluginDetailSelection::Marketplace(request));
             }
         }
+        cx.notify();
+    }
+
+    fn consume_update_settings_focus(&mut self, cx: &mut Context<Self>) {
+        if !self.services.take_update_settings_focus() {
+            return;
+        }
+        self.selected_page = SettingsPageKind::About;
         cx.notify();
     }
 
@@ -1411,6 +1422,7 @@ fn render_plugins_page(
 impl Render for StewardSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.consume_plugin_settings_focus(cx);
+        self.consume_update_settings_focus(cx);
         self.open_pending_update_dialog(window, cx);
         window.set_window_title(&format!("Steward {}", self.i18n.translate("app-settings")));
         let view = cx.entity();
@@ -1458,15 +1470,6 @@ impl Render for StewardSettings {
                             .text_size(px(28.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.i18n.translate(page.title_key())),
-                    )
-                    .child(
-                        div()
-                            .pl(px(SETTINGS_CONTENT_PADDING))
-                            .h(px(20.0))
-                            .text_size(px(13.0))
-                            .text_color(settings_disabled_foreground())
-                            .truncate()
-                            .child(self.i18n.translate(page.description_key())),
                     )
                     .child(
                         div()
@@ -1701,15 +1704,17 @@ fn preference_description(
     locale: &str,
     i18n: &Localization,
 ) -> Option<String> {
-    if let Some(description) = field
+    let description = if let Some(description) = field
         .localization_for(locale)
         .and_then(|localization| localization.description.as_ref())
     {
-        return Some(description.clone());
-    }
-    builtin_preference_description_key(plugin_id, &field.key)
-        .map(|key| i18n.translate(key))
-        .or_else(|| field.description.clone())
+        Some(description.clone())
+    } else {
+        builtin_preference_description_key(plugin_id, &field.key)
+            .map(|key| i18n.translate(key))
+            .or_else(|| field.description.clone())
+    };
+    description.map(|description| without_trailing_sentence_period(&description))
 }
 
 fn preference_option_label(
@@ -2031,7 +2036,7 @@ fn render_plugins(
         let description = marketplace_entry
             .map(|entry| entry.description.trim())
             .filter(|description| !description.is_empty())
-            .map(str::to_owned)
+            .map(without_trailing_sentence_period)
             .unwrap_or_else(|| i18n.translate("settings-plugin-no-description"));
         let author = plugin_author(
             &snapshot,
@@ -2254,7 +2259,7 @@ fn render_marketplace(
         let description = if entry.description.trim().is_empty() {
             i18n.translate("settings-plugin-no-description")
         } else {
-            entry.description.clone()
+            without_trailing_sentence_period(&entry.description)
         };
         let row_view = view.clone();
         let row_request = MarketplaceRequest::from(&entry);
@@ -2423,7 +2428,7 @@ fn render_marketplace_detail(
     let description = if entry.description.trim().is_empty() {
         i18n.translate("settings-plugin-no-description")
     } else {
-        entry.description.clone()
+        without_trailing_sentence_period(&entry.description)
     };
     let source_label = match entry.source {
         MarketplaceSource::Local => i18n.translate("settings-plugin-local"),
@@ -2629,7 +2634,7 @@ fn render_installed_detail(
     let description = marketplace_entry
         .map(|entry| entry.description.trim())
         .filter(|description| !description.is_empty())
-        .map(str::to_owned)
+        .map(without_trailing_sentence_period)
         .unwrap_or_else(|| i18n.translate("settings-plugin-no-description"));
     let author = plugin_author(
         snapshot,
@@ -3648,6 +3653,7 @@ fn render_about_updates(
     let state = services.update_port().state();
     let busy = state.is_busy();
     let has_update = state.has_update();
+    let simulated_update = services.update_port().available_update_is_simulated();
     let version = SharedString::from(format!("v{}", env!("CARGO_PKG_VERSION")));
 
     let status = match &state {
@@ -3716,9 +3722,10 @@ fn render_about_updates(
     };
 
     let check_services = services.clone();
+    let test_services = services.clone();
     let install_services = services.clone();
     let check_settings = settings.clone();
-    let mut buttons = h_flex().gap_2().flex_shrink_0();
+    let mut buttons = h_flex().gap_2().flex_shrink_0().flex_wrap().justify_end();
     buttons = buttons.child(
         Button::new("settings-check-updates")
             .label(i18n.translate("settings-check-for-updates"))
@@ -3734,7 +3741,17 @@ fn render_about_updates(
                 check_services.update_port().check_for_updates(true);
             }),
     );
-    if has_update {
+    buttons = buttons.child(
+        Button::new("settings-test-update-prompt")
+            .label(i18n.translate("settings-test-update-prompt"))
+            .outline()
+            .compact()
+            .disabled(busy)
+            .on_click(move |_, _, _| {
+                test_services.update_port().simulate_update_available();
+            }),
+    );
+    if has_update && !simulated_update {
         buttons = buttons.child(
             Button::new("settings-download-update")
                 .label(i18n.translate("settings-download-and-install"))
@@ -4091,6 +4108,26 @@ fn component_locale(language: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setting_descriptions_drop_terminal_sentence_periods_only() {
+        assert_eq!(
+            without_trailing_sentence_period("个性化 Steward。"),
+            "个性化 Steward"
+        );
+        assert_eq!(
+            without_trailing_sentence_period("Personalize Steward."),
+            "Personalize Steward"
+        );
+        assert_eq!(
+            without_trailing_sentence_period("Keep ellipses..."),
+            "Keep ellipses..."
+        );
+        assert_eq!(
+            without_trailing_sentence_period("Keep questions?"),
+            "Keep questions?"
+        );
+    }
     use gpui::{AssetSource as _, Modifiers};
     use steward_plugin_registry::{
         PluginCommand, PluginManifest, Trigger, TriggerType, PACKAGE_FILE, SCHEMA_VERSION,
@@ -4234,7 +4271,7 @@ mod tests {
         );
         assert_eq!(
             preference_description("it.aspirin.calendar", &field, "zh", &i18n).as_deref(),
-            Some("选择每周从星期一还是星期日开始。")
+            Some("选择每周从星期一还是星期日开始")
         );
         assert_eq!(
             preference_option_label(

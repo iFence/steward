@@ -226,9 +226,9 @@ impl PluginManagementNotice {
 
 fn sentence_separator(i18n: &Localization) -> &'static str {
     if i18n.language().starts_with("zh") || i18n.language().starts_with("ja") {
-        ""
+        "；"
     } else {
-        " "
+        " — "
     }
 }
 
@@ -1634,11 +1634,11 @@ mod tests {
 
         assert_eq!(
             visible(notice.localized(&english)),
-            "Allowed all 7 permissions requested by Local Files."
+            "Allowed all 7 permissions requested by Local Files"
         );
         assert_eq!(
             visible(notice.localized(&chinese)),
-            "已允许 Local Files 使用它请求的 7 项权限。"
+            "已允许 Local Files 使用它请求的 7 项权限"
         );
         assert!(!notice.localized(&english).contains("scope"));
         assert!(!notice.localized(&chinese).contains("scope"));
@@ -1651,11 +1651,11 @@ mod tests {
         };
         assert_eq!(
             visible(operation.localized(&english)),
-            "Updated Local Files to 1.4.0. This version adds 2 new sensitive permissions. They stay disabled until you allow them."
+            "Updated Local Files to 1.4.0 — This version adds 2 new sensitive permissions. They stay disabled until you allow them"
         );
         assert_eq!(
             visible(operation.localized(&chinese)),
-            "已将 Local Files 更新到 1.4.0。此版本新增了 2 项敏感权限。在你允许前，它们不会被启用。"
+            "已将 Local Files 更新到 1.4.0；此版本新增了 2 项敏感权限。在你允许前，它们不会被启用"
         );
     }
 

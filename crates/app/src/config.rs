@@ -56,6 +56,8 @@ pub const SUMMON_HOTKEY_SETTING: &str = "summon_hotkey";
 pub const SETTINGS_HOTKEY_SETTING: &str = "settings_hotkey";
 /// Storage key for checking GitHub Releases when Steward starts.
 pub const CHECK_UPDATES_SETTING: &str = "check_updates_on_startup";
+/// Newest release whose launcher update hint was explicitly dismissed.
+pub const DISMISSED_UPDATE_SETTING: &str = "dismissed_update_version";
 /// Storage key for the launcher's last height (logical pixels). Persisted on
 /// hide so the window can be created at the size the result list will need:
 /// a visible grow after show would expose unpainted swapchain area as a white

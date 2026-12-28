@@ -57,7 +57,10 @@ use gpui::App;
 use steward_storage::Storage;
 use tracing::{error, info, warn};
 
-use crate::config::{CHECK_UPDATES_SETTING, DEFAULT_ACCENT, LANGUAGE_SETTING, THEME_COLOR_SETTING};
+use crate::config::{
+    CHECK_UPDATES_SETTING, DEFAULT_ACCENT, DISMISSED_UPDATE_SETTING, LANGUAGE_SETTING,
+    THEME_COLOR_SETTING,
+};
 use crate::i18n::Localization;
 use crate::services::{AppServices, SearchState, UiSettings};
 use crate::state::AppState;
@@ -172,6 +175,7 @@ fn main() {
         .get_setting(CHECK_UPDATES_SETTING)
         .map(|value| value != "false")
         .unwrap_or(true);
+    let dismissed_update_version = storage.borrow().get_setting(DISMISSED_UPDATE_SETTING);
 
     let search = Rc::new(RefCell::new(
         SearchState::new(
@@ -240,6 +244,9 @@ fn main() {
     services.configure_developer_diagnostics(developer_profile.enabled, &data_dir);
     services.set_plugin_management(plugin_management::PluginManagementPort::spawn(plugin_store));
     services.plugin_management().sync_marketplace();
+    services
+        .update_port()
+        .restore_dismissed_version(dismissed_update_version.as_deref());
     if services.check_updates_on_startup() {
         services.update_port().check_for_updates(false);
     }

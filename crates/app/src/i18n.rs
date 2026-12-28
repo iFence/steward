@@ -45,6 +45,7 @@ pub struct UiStrings {
     pub launcher_action_show_in_file_explorer: String,
     pub launcher_action_search: String,
     pub launcher_action_no_results: String,
+    pub launcher_update_available: String,
 }
 
 /// Compiled Fluent resources bound to the `main` domain (see `main.ftl`).
@@ -155,6 +156,7 @@ impl Localization {
                 .translate("launcher-action-show-in-file-explorer"),
             launcher_action_search: self.translate("launcher-action-search"),
             launcher_action_no_results: self.translate("launcher-action-no-results"),
+            launcher_update_available: self.translate("settings-update-available"),
         }
     }
 }
@@ -215,6 +217,7 @@ mod tests {
                 "settings-up-to-date",
                 "settings-update-check-failed",
                 "settings-check-for-updates",
+                "settings-test-update-prompt",
                 "settings-download-and-install",
                 "settings-update-later",
                 "settings-release-notes",

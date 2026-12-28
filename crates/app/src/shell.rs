@@ -45,6 +45,31 @@ enum SelectionMode {
 
 type LauncherFilter = Rc<dyn Fn(&str, SelectionMode)>;
 
+fn insert_update_available_row(
+    items: &mut Vec<LauncherItem>,
+    version: Option<&str>,
+    strings: &crate::i18n::UiStrings,
+) {
+    let Some(version) = version else {
+        return;
+    };
+    items.insert(
+        0,
+        LauncherItem::from_row(
+            FeatureId::Update,
+            LauncherSection::Favorites,
+            LauncherRow {
+                id: "steward-update-available".into(),
+                title: strings.launcher_update_available.clone(),
+                subtitle: format!("Steward v{version}"),
+                icon: Some(crate::icons::owned(crate::icons::REFRESH)),
+                subtitle_placement: Default::default(),
+            },
+            RowAction::OpenUpdateSettings,
+        ),
+    );
+}
+
 #[component]
 pub fn StewardLauncher() -> impl IntoElement {
     let app: Arc<LauncherServices> = services().expect("launcher services in EngineContext");
@@ -107,6 +132,12 @@ pub fn StewardLauncher() -> impl IntoElement {
                                     ),
                                 );
                             }
+                            let update = app.available_update();
+                            insert_update_available_row(
+                                &mut items,
+                                update.as_deref(),
+                                &app.ui_strings(),
+                            );
                             let rows_value =
                                 items.iter().map(LauncherItem::to_row).collect::<Vec<_>>();
                             let actions_value = items
@@ -177,6 +208,7 @@ pub fn StewardLauncher() -> impl IntoElement {
 
     let observed_revision = signal(app.search_revision());
     let observed_locale = signal(app.locale_revision());
+    let observed_update_revision = signal(app.update_revision());
     let observed_launcher_reset = signal(app.launcher_reset_revision());
     let observed_launcher_focus = signal(app.launcher_focus_revision());
     let focus_retries = signal(0_u8);
@@ -198,15 +230,20 @@ pub fn StewardLauncher() -> impl IntoElement {
         move || {
             let revision = app.search_revision();
             let locale_revision = app.locale_revision();
+            let update_revision = app.update_revision();
             let search_changed = revision != observed_revision.get_untracked();
             let locale_changed = locale_revision != observed_locale.get_untracked();
+            let update_changed = update_revision != observed_update_revision.get_untracked();
             if search_changed {
                 observed_revision.set(revision);
             }
             if locale_changed {
                 observed_locale.set(locale_revision);
             }
-            if search_changed || locale_changed {
+            if update_changed {
+                observed_update_revision.set(update_revision);
+            }
+            if search_changed || locale_changed || update_changed {
                 filter(&query.get_untracked(), SelectionMode::Preserve);
             }
         }
@@ -808,6 +845,8 @@ fn primary_action_label(action: Option<&RowAction>, strings: &crate::i18n::UiStr
         Some(RowAction::CopyText(_)) => strings.launcher_copy.clone(),
         Some(RowAction::OpenUrl(_)) => strings.open_url.clone(),
         Some(RowAction::OpenSettings(_)) => strings.launcher_open_settings.clone(),
+        Some(RowAction::OpenUpdateSettings) => strings.launcher_open_settings.clone(),
+        Some(RowAction::DismissUpdate) => strings.launcher_close.clone(),
         Some(RowAction::DismissNotice) => strings.launcher_close.clone(),
         Some(RowAction::ConfirmNotice { label, .. }) => label.clone(),
         Some(RowAction::OpenPlugin { .. }) => strings.launcher_open_plugin.clone(),
@@ -858,6 +897,7 @@ fn status_keycap(content: impl IntoElement) -> impl IntoElement {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum ActionMenuItemKind {
     Primary,
+    DismissUpdate,
     RunAsAdministrator,
     ShowInFileExplorer,
     CopyPath,
@@ -938,6 +978,8 @@ fn primary_action_icon(action: Option<&RowAction>) -> ActionPanelIcon {
         Some(RowAction::CopyText(_)) => ActionPanelIcon::Copy,
         Some(RowAction::OpenUrl(_)) => ActionPanelIcon::Globe,
         Some(RowAction::OpenSettings(_)) => ActionPanelIcon::Settings,
+        Some(RowAction::OpenUpdateSettings) => ActionPanelIcon::Settings,
+        Some(RowAction::DismissUpdate) => ActionPanelIcon::Close,
         Some(RowAction::DismissNotice) => ActionPanelIcon::Close,
         Some(RowAction::ConfirmNotice { .. }) => ActionPanelIcon::Play,
         Some(RowAction::OpenPlugin { .. }) => ActionPanelIcon::Package,
@@ -960,6 +1002,16 @@ fn action_menu_items(
         enter: true,
         enabled: action.is_some(),
     }];
+    if matches!(action, Some(RowAction::OpenUpdateSettings)) {
+        items.push(ActionMenuItem {
+            kind: ActionMenuItemKind::DismissUpdate,
+            label: strings.launcher_close.clone(),
+            icon: ActionPanelIcon::Close,
+            keys: &[],
+            enter: false,
+            enabled: true,
+        });
+    }
     if action.is_some_and(can_run_as_administrator) {
         items.push(ActionMenuItem {
             kind: ActionMenuItemKind::RunAsAdministrator,
@@ -1011,6 +1063,8 @@ fn action_menu_command(
 ) -> Option<WindowCommand> {
     match kind {
         ActionMenuItemKind::Primary => action.cloned().map(WindowCommand::Activate),
+        ActionMenuItemKind::DismissUpdate => matches!(action, Some(RowAction::OpenUpdateSettings))
+            .then_some(WindowCommand::Activate(RowAction::DismissUpdate)),
         ActionMenuItemKind::RunAsAdministrator => action
             .filter(|action| can_run_as_administrator(action))
             .and_then(row_path)
@@ -1533,8 +1587,9 @@ mod tests {
 
     use super::{
         action_menu_command, action_menu_height, action_menu_items, filtered_action_indices,
-        launcher_height, launcher_height_with_actions, next_action_selection, next_selection,
-        primary_action_label, row_path, submission_action, ActionMenuItemKind, StewardLauncher,
+        insert_update_available_row, launcher_height, launcher_height_with_actions,
+        next_action_selection, next_selection, primary_action_label, row_path, submission_action,
+        ActionMenuItemKind, StewardLauncher,
     };
     use crate::{
         config::{LAUNCHER_MARGIN, LAUNCHER_STATUS_BAR_HEIGHT, LAUNCHER_WIDTH},
@@ -1590,7 +1645,67 @@ mod tests {
             launcher_action_show_in_file_explorer: "Show in File Explorer".into(),
             launcher_action_search: "Search for actions...".into(),
             launcher_action_no_results: "No matching actions".into(),
+            launcher_update_available: "Update available".into(),
         }
+    }
+
+    #[test]
+    fn update_row_is_only_inserted_when_a_version_is_available() {
+        let strings = ui_strings("Search");
+        let mut items = items_from_rows(
+            vec![LauncherRow {
+                id: "app:notepad".into(),
+                title: "Notepad".into(),
+                subtitle: "Application".into(),
+                icon: None,
+                subtitle_placement: Default::default(),
+            }],
+            vec![RowAction::LaunchApp(PathBuf::from(
+                r"C:\Windows\notepad.exe",
+            ))],
+        );
+
+        insert_update_available_row(&mut items, None, &strings);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "app:notepad");
+
+        insert_update_available_row(&mut items, Some("0.5.0"), &strings);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, "steward-update-available");
+        assert_eq!(items[0].title, "Update available");
+        assert_eq!(items[0].subtitle.as_deref(), Some("Steward v0.5.0"));
+        assert_eq!(items[0].feature, FeatureId::Update);
+        assert_eq!(items[0].action, RowAction::OpenUpdateSettings);
+        assert!(items[0]
+            .icon
+            .source()
+            .is_some_and(|icon| icon.starts_with("<svg")));
+        assert_eq!(items[1].id, "app:notepad");
+        assert_eq!(
+            submission_action(&[items[0].action.clone(), items[1].action.clone()], 0, ""),
+            Some(RowAction::OpenUpdateSettings)
+        );
+    }
+
+    #[test]
+    fn update_row_opens_settings_and_offers_dismissal() {
+        let strings = ui_strings("Search");
+        let action = RowAction::OpenUpdateSettings;
+        let items = action_menu_items(&strings, Some(&action));
+
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].kind, ActionMenuItemKind::Primary);
+        assert_eq!(items[0].label, "Open Settings");
+        assert_eq!(items[1].kind, ActionMenuItemKind::DismissUpdate);
+        assert_eq!(items[1].label, "Close");
+        assert!(matches!(
+            action_menu_command(ActionMenuItemKind::Primary, Some(&action)),
+            Some(WindowCommand::Activate(RowAction::OpenUpdateSettings))
+        ));
+        assert!(matches!(
+            action_menu_command(ActionMenuItemKind::DismissUpdate, Some(&action)),
+            Some(WindowCommand::Activate(RowAction::DismissUpdate))
+        ));
     }
 
     #[test]

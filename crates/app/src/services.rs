@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{
-    atomic::{AtomicU32, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     Arc, RwLock,
 };
 
@@ -102,6 +102,7 @@ pub struct AppServices {
     settings: UiSettingsPort,
     notices: NoticePort,
     updates: UpdatePort,
+    update_settings_focus: Arc<AtomicBool>,
     plugin_management: Arc<RwLock<PluginManagementPort>>,
     developer_diagnostics: DeveloperDiagnosticsPort,
 }
@@ -112,6 +113,7 @@ pub struct LauncherServices {
     commands: WindowCommandPort,
     settings: UiSettingsPort,
     notices: NoticePort,
+    updates: UpdatePort,
 }
 
 impl AppServices {
@@ -145,6 +147,7 @@ impl AppServices {
                 search_revision,
             },
             updates: UpdatePort::default(),
+            update_settings_focus: Arc::new(AtomicBool::new(false)),
             plugin_management: Arc::new(RwLock::new(PluginManagementPort::default())),
             developer_diagnostics: DeveloperDiagnosticsPort::default(),
         }
@@ -157,6 +160,14 @@ impl AppServices {
 
     pub fn update_port(&self) -> UpdatePort {
         self.updates.clone()
+    }
+
+    pub fn request_update_settings_focus(&self) {
+        self.update_settings_focus.store(true, Ordering::Release);
+    }
+
+    pub fn take_update_settings_focus(&self) -> bool {
+        self.update_settings_focus.swap(false, Ordering::AcqRel)
     }
 
     pub fn plugin_management(&self) -> PluginManagementPort {
@@ -190,6 +201,7 @@ impl AppServices {
             commands: self.commands.clone(),
             settings: self.settings.clone(),
             notices: self.notices.clone(),
+            updates: self.updates.clone(),
         }
     }
 
@@ -417,6 +429,7 @@ impl LauncherServices {
                 launcher_action_show_in_file_explorer: "Show in File Explorer".into(),
                 launcher_action_search: "Search for actions...".into(),
                 launcher_action_no_results: "No matching actions".into(),
+                launcher_update_available: "Update available".into(),
             })
     }
 
@@ -434,6 +447,16 @@ impl LauncherServices {
 
     pub fn launcher_scrim_alpha(&self) -> f32 {
         f32::from_bits(self.query.launcher_scrim_alpha.load(Ordering::Relaxed))
+    }
+
+    pub fn update_revision(&self) -> u64 {
+        self.updates.revision()
+    }
+
+    pub fn available_update(&self) -> Option<String> {
+        self.updates
+            .available_version()
+            .map(|version| version.to_string())
     }
 
     pub fn notice(&self) -> Option<PluginNotice> {
@@ -746,6 +769,7 @@ mod tests {
             launcher_action_show_in_file_explorer: "Show in File Explorer".into(),
             launcher_action_search: "Search for actions...".into(),
             launcher_action_no_results: "No matching actions".into(),
+            launcher_update_available: "Update available".into(),
         }
     }
 
@@ -793,6 +817,15 @@ mod tests {
         assert!(!services.check_updates_on_startup());
         services.set_check_updates_on_startup(true);
         assert!(services.check_updates_on_startup());
+    }
+
+    #[test]
+    fn update_settings_focus_is_consumed_once() {
+        let services = services();
+        assert!(!services.take_update_settings_focus());
+        services.request_update_settings_focus();
+        assert!(services.take_update_settings_focus());
+        assert!(!services.take_update_settings_focus());
     }
 
     #[test]

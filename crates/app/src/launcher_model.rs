@@ -17,6 +17,8 @@ pub(crate) enum RowAction {
     CopyText(String),
     OpenUrl(String),
     OpenSettings(String),
+    OpenUpdateSettings,
+    DismissUpdate,
     DismissNotice,
     ConfirmNotice {
         plugin_id: String,
@@ -62,6 +64,7 @@ pub(crate) enum FeatureId {
     FileSearch,
     Plugin,
     Notice,
+    Update,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

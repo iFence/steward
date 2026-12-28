@@ -8,8 +8,8 @@ use steward_plugin_contract::{LaunchRequest, PluginNotice};
 use tracing::{error, warn};
 
 use crate::config::{
-    CHECK_UPDATES_SETTING, LANGUAGE_SETTING, SETTINGS_HOTKEY_SETTING, SUMMON_HOTKEY_SETTING,
-    THEME_COLOR_SETTING,
+    CHECK_UPDATES_SETTING, DISMISSED_UPDATE_SETTING, LANGUAGE_SETTING, SETTINGS_HOTKEY_SETTING,
+    SUMMON_HOTKEY_SETTING, THEME_COLOR_SETTING,
 };
 use crate::plugin_management::PluginSettingsFocus;
 use crate::services::{PluginLaunchOutcome, RowAction, WindowCommand};
@@ -617,6 +617,9 @@ fn reveal_launcher(
             });
         }
     } else {
+        if services.check_updates_on_startup() {
+            services.update_port().check_for_updates_on_summon();
+        }
         services.request_launcher_reset();
         crate::window::show_launcher_target(target, height, services);
     }
@@ -741,6 +744,36 @@ fn activate(cx: &mut AsyncApp, state: &Rc<RefCell<AppState>>, action: RowAction)
             if let Some(handle) = state.borrow().window {
                 let _ = handle.update(cx, |_, window, cx| crate::window::hide_window(window, cx));
             }
+        }
+        RowAction::OpenUpdateSettings => {
+            state.borrow().services.request_update_settings_focus();
+            open_settings(cx, state);
+            cx.update(|cx| cx.refresh_windows());
+            if let Some(handle) = state.borrow().window {
+                let _ = handle.update(cx, |_, window, cx| crate::window::hide_window(window, cx));
+            }
+        }
+        RowAction::DismissUpdate => {
+            let (simulated, version) = {
+                let services = state.borrow().services.clone();
+                let port = services.update_port();
+                let simulated = port.available_update_is_simulated();
+                let version = port.dismiss_available_version();
+                (simulated, version)
+            };
+            if let Some(version) = version.filter(|_| !simulated) {
+                let storage = state.borrow().storage.clone();
+                let result = storage
+                    .borrow()
+                    .set_setting(DISMISSED_UPDATE_SETTING, &version.to_string());
+                if let Err(error) = result {
+                    error!(
+                        error = %format!("{error:#}"),
+                        "persist dismissed update version"
+                    );
+                }
+            }
+            cx.update(|cx| cx.refresh_windows());
         }
         RowAction::DismissNotice => {
             let notice = state.borrow().services.notice();

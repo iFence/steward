@@ -132,6 +132,9 @@ pub(crate) fn open_launcher_window(
                 .flatten();
             if let Some(target) = target {
                 if reveal {
+                    if services.check_updates_on_startup() {
+                        services.update_port().check_for_updates_on_summon();
+                    }
                     services.request_launcher_reset();
                     let height = cx.update(|_| state.borrow().launcher_height);
                     show_launcher_target(target, height, &services);

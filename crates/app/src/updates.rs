@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, RwLock,
+        Arc, Mutex, RwLock,
     },
     time::{Duration, Instant},
 };
@@ -24,6 +24,7 @@ const CHECKSUM_ASSET_NAME: &str = "SHA256SUMS-msi.txt";
 const USER_AGENT: &str = concat!("Steward/", env!("CARGO_PKG_VERSION"));
 const MAX_METADATA_BYTES: u64 = 1024 * 1024;
 const MAX_INSTALLER_BYTES: u64 = 256 * 1024 * 1024;
+const SUMMON_UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UpdateAsset {
@@ -42,6 +43,7 @@ pub(crate) enum UpdateState {
         release_notes: String,
         asset: UpdateAsset,
         checksum_url: String,
+        simulated: bool,
     },
     Downloading {
         latest_version: Version,
@@ -71,6 +73,8 @@ impl UpdateState {
 pub(crate) struct UpdatePort {
     state: Arc<RwLock<UpdateState>>,
     revision: Arc<AtomicU64>,
+    last_check: Arc<Mutex<Option<Instant>>>,
+    dismissed_version: Arc<RwLock<Option<Version>>>,
 }
 
 impl UpdatePort {
@@ -85,9 +89,111 @@ impl UpdatePort {
         self.revision.load(Ordering::Acquire)
     }
 
+    pub(crate) fn available_version(&self) -> Option<Version> {
+        let latest_version = match self.state() {
+            UpdateState::Available { latest_version, .. } => Some(latest_version),
+            _ => None,
+        }?;
+        let dismissed_version = self
+            .dismissed_version
+            .read()
+            .map(|version| version.clone())
+            .unwrap_or(None);
+        (dismissed_version.is_none_or(|dismissed| latest_version > dismissed))
+            .then_some(latest_version)
+    }
+
+    pub(crate) fn restore_dismissed_version(&self, version: Option<&str>) {
+        let dismissed = version
+            .map(str::trim)
+            .map(|version| version.trim_start_matches(['v', 'V']))
+            .and_then(|version| Version::parse(version).ok());
+        if let Ok(mut current) = self.dismissed_version.write() {
+            *current = dismissed;
+        }
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn dismiss_available_version(&self) -> Option<Version> {
+        let latest_version = match self.state() {
+            UpdateState::Available { latest_version, .. } => latest_version,
+            _ => return None,
+        };
+        let Ok(mut dismissed) = self.dismissed_version.write() else {
+            return None;
+        };
+        if dismissed
+            .as_ref()
+            .is_some_and(|dismissed| latest_version <= *dismissed)
+        {
+            return None;
+        }
+        *dismissed = Some(latest_version.clone());
+        drop(dismissed);
+        self.revision.fetch_add(1, Ordering::Release);
+        Some(latest_version)
+    }
+
+    pub(crate) fn available_update_is_simulated(&self) -> bool {
+        matches!(
+            self.state(),
+            UpdateState::Available {
+                simulated: true,
+                ..
+            }
+        )
+    }
+
+    /// Populate an in-memory update state so the launcher prompt can be
+    /// exercised without contacting GitHub or downloading an installer.
+    pub(crate) fn simulate_update_available(&self) {
+        let current =
+            Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_else(|_| Version::new(0, 0, 0));
+        let dismissed = self
+            .dismissed_version
+            .read()
+            .map(|version| version.clone())
+            .unwrap_or(None);
+        let base = dismissed
+            .filter(|dismissed| *dismissed > current)
+            .unwrap_or(current);
+        let latest_version = Version::new(base.major, base.minor, base.patch.saturating_add(1));
+        self.set(UpdateState::Available {
+            latest_version,
+            release_notes: String::new(),
+            asset: UpdateAsset {
+                name: "steward-update-preview.msi".into(),
+                url: String::new(),
+                size: 0,
+            },
+            checksum_url: String::new(),
+            simulated: true,
+        });
+    }
+
     /// Check GitHub Releases in the background. Startup checks stay silent on
     /// failure; checks initiated from settings surface the error.
     pub(crate) fn check_for_updates(&self, manual: bool) {
+        if !self.claim_check(None) {
+            return;
+        }
+        self.start_check(manual);
+    }
+
+    /// Refresh update availability when the launcher is summoned, without
+    /// repeating a check for every quick open/close cycle.
+    pub(crate) fn check_for_updates_on_summon(&self) {
+        let state = self.state();
+        if state.is_busy() || self.available_version().is_some() {
+            return;
+        }
+        if !self.claim_check(Some(SUMMON_UPDATE_CHECK_INTERVAL)) {
+            return;
+        }
+        self.start_check(false);
+    }
+
+    fn start_check(&self, manual: bool) {
         if !self.begin(UpdateState::Checking) {
             return;
         }
@@ -101,6 +207,7 @@ impl UpdatePort {
                     release_notes: update.release_notes,
                     asset: update.asset,
                     checksum_url: update.checksum_url,
+                    simulated: false,
                 }),
                 Ok(None) => {
                     port.set(UpdateState::UpToDate);
@@ -111,7 +218,7 @@ impl UpdatePort {
                         warn!(error, "update check failed");
                         port.set(UpdateState::Error(error));
                     } else {
-                        warn!(error, "startup update check failed");
+                        warn!(error, "automatic update check failed");
                         port.set(UpdateState::Idle);
                     }
                 }
@@ -129,8 +236,14 @@ impl UpdatePort {
                     latest_version,
                     asset,
                     checksum_url,
+                    simulated,
                     ..
-                } => (latest_version, asset, checksum_url),
+                } => {
+                    if simulated {
+                        return;
+                    }
+                    (latest_version, asset, checksum_url)
+                }
                 _ => return,
             }
         };
@@ -182,6 +295,18 @@ impl UpdatePort {
         true
     }
 
+    fn claim_check(&self, minimum_interval: Option<Duration>) -> bool {
+        let Ok(mut last_check) = self.last_check.lock() else {
+            return false;
+        };
+        let now = Instant::now();
+        if !background_check_is_due(*last_check, now, minimum_interval) {
+            return false;
+        }
+        *last_check = Some(now);
+        true
+    }
+
     fn set(&self, state: UpdateState) {
         let Ok(mut current) = self.state.write() else {
             return;
@@ -189,6 +314,11 @@ impl UpdatePort {
         *current = state;
         drop(current);
         self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    fn set_for_test(&self, state: UpdateState) {
+        self.set(state);
     }
 
     fn update_download_progress(
@@ -216,6 +346,17 @@ impl UpdatePort {
         drop(current);
         self.revision.fetch_add(1, Ordering::Release);
     }
+}
+
+fn background_check_is_due(
+    last_check: Option<Instant>,
+    now: Instant,
+    minimum_interval: Option<Duration>,
+) -> bool {
+    minimum_interval.is_none_or(|minimum_interval| {
+        last_check
+            .is_none_or(|last_check| now.saturating_duration_since(last_check) >= minimum_interval)
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -608,7 +749,7 @@ mod tests {
         assert!(!UpdateState::Idle.is_busy());
         assert!(UpdateState::Checking.is_busy());
         assert!(!UpdateState::UpToDate.has_update());
-        assert!(UpdateState::Available {
+        let available = UpdateState::Available {
             latest_version: version(0, 3, 2),
             release_notes: String::new(),
             asset: UpdateAsset {
@@ -617,8 +758,73 @@ mod tests {
                 size: 20,
             },
             checksum_url: "https://github.com/iFence/steward/releases/download/v0.3.2/SHA256SUMS-msi.txt".into(),
+            simulated: false,
+        };
+        assert!(available.has_update());
+
+        let port = UpdatePort::default();
+        assert_eq!(port.available_version(), None);
+        port.set_for_test(available.clone());
+        assert_eq!(port.available_version(), Some(version(0, 3, 2)));
+        assert_eq!(port.dismiss_available_version(), Some(version(0, 3, 2)));
+        assert_eq!(port.available_version(), None);
+        assert_eq!(port.dismiss_available_version(), None);
+
+        port.set_for_test(available.clone());
+        assert_eq!(port.available_version(), None);
+        let mut newer = available;
+        if let UpdateState::Available { latest_version, .. } = &mut newer {
+            *latest_version = version(0, 3, 3);
         }
-        .has_update());
+        port.set_for_test(newer);
+        assert_eq!(port.available_version(), Some(version(0, 3, 3)));
+        port.restore_dismissed_version(Some("v0.3.3"));
+        assert_eq!(port.available_version(), None);
+
+        port.set_for_test(UpdateState::UpToDate);
+        assert_eq!(port.available_version(), None);
+        port.set_for_test(UpdateState::Error("offline".into()));
+        assert_eq!(port.available_version(), None);
+    }
+
+    #[test]
+    fn background_checks_are_throttled_but_manual_checks_are_not() {
+        let checked_at = Instant::now();
+        assert!(background_check_is_due(
+            None,
+            checked_at,
+            Some(SUMMON_UPDATE_CHECK_INTERVAL)
+        ));
+        assert!(!background_check_is_due(
+            Some(checked_at),
+            checked_at + SUMMON_UPDATE_CHECK_INTERVAL - Duration::from_secs(1),
+            Some(SUMMON_UPDATE_CHECK_INTERVAL)
+        ));
+        assert!(background_check_is_due(
+            Some(checked_at),
+            checked_at + SUMMON_UPDATE_CHECK_INTERVAL,
+            Some(SUMMON_UPDATE_CHECK_INTERVAL)
+        ));
+        assert!(background_check_is_due(Some(checked_at), checked_at, None));
+    }
+
+    #[test]
+    fn simulated_updates_appear_and_can_be_reopened_after_dismissal() {
+        let port = UpdatePort::default();
+        let current = Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+
+        port.simulate_update_available();
+        let first = port.available_version().unwrap();
+        assert!(first > current);
+        assert!(port.available_update_is_simulated());
+
+        assert_eq!(port.dismiss_available_version(), Some(first.clone()));
+        assert_eq!(port.available_version(), None);
+
+        port.simulate_update_available();
+        let second = port.available_version().unwrap();
+        assert!(second > first);
+        assert!(port.available_update_is_simulated());
     }
 
     #[test]
