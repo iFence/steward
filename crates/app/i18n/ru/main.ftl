@@ -206,7 +206,6 @@ settings-installing-update = Запуск установщика...
 settings-up-to-date = Steward обновлён до последней версии
 settings-update-check-failed = Не удалось проверить обновления
 settings-check-for-updates = Проверить обновления
-settings-test-update-prompt = Проверить уведомление об обновлении
 settings-download-and-install = Скачать и установить
 settings-update-later = Позже
 settings-release-notes = Что нового

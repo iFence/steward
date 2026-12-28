@@ -206,7 +206,6 @@ settings-installing-update = Installationsprogramm wird gestartet...
 settings-up-to-date = Steward ist auf dem neuesten Stand
 settings-update-check-failed = Updates konnten nicht geprüft werden
 settings-check-for-updates = Nach Updates suchen
-settings-test-update-prompt = Updatehinweis testen
 settings-download-and-install = Herunterladen und installieren
 settings-update-later = Später
 settings-release-notes = Neuerungen

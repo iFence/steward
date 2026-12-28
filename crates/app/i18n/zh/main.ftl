@@ -206,7 +206,6 @@ settings-installing-update = 正在启动安装程序...
 settings-up-to-date = Steward 已是最新版本
 settings-update-check-failed = 无法检查更新
 settings-check-for-updates = 检查更新
-settings-test-update-prompt = 测试更新提示
 settings-download-and-install = 下载并安装
 settings-update-later = 稍后
 settings-release-notes = 更新内容

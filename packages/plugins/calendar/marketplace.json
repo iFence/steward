@@ -1,5 +1,5 @@
 {
-  "description": "Holiday-aware calendar with a resizable NSH window and adjustable week display.",
+  "description": "支持节假日，并可调整窗口大小和每周显示方式的日历。",
   "categories": ["productivity"],
   "publisherId": "steward-team",
   "homepage": "https://github.com/iFence/steward",

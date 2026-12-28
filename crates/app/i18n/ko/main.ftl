@@ -206,7 +206,6 @@ settings-installing-update = 설치 프로그램을 시작하는 중...
 settings-up-to-date = Steward가 최신 버전입니다
 settings-update-check-failed = 업데이트를 확인할 수 없습니다
 settings-check-for-updates = 업데이트 확인
-settings-test-update-prompt = 업데이트 알림 테스트
 settings-download-and-install = 다운로드 및 설치
 settings-update-later = 나중에
 settings-release-notes = 업데이트 내용

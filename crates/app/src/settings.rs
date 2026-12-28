@@ -1164,6 +1164,7 @@ fn render_plugins_page(
     };
 
     if let Some(detail) = detail {
+        let back = plugin_detail_back_button(&view, &i18n);
         let content = match detail {
             PluginDetailSelection::Installed(plugin_id) => {
                 let capabilities_expanded =
@@ -1182,18 +1183,16 @@ fn render_plugins_page(
                     capabilities_expanded,
                 )
             }
-            PluginDetailSelection::Marketplace(request) => render_marketplace_detail(
-                port,
-                &snapshot,
-                &i18n,
-                view,
-                request,
-                busy,
-                developer_mode,
-                cx,
-            ),
+            PluginDetailSelection::Marketplace(request) => {
+                render_marketplace_detail(port, &snapshot, &i18n, request, busy, developer_mode, cx)
+            }
         };
-        return content;
+        return v_flex()
+            .w_full()
+            .gap(px(12.0))
+            .child(back)
+            .child(content)
+            .into_any_element();
     }
 
     let tabs = PluginListTab::ALL.into_iter().map(|tab| {
@@ -1915,16 +1914,16 @@ fn compact_identifier(value: &str) -> String {
     format!("{start}...{end}")
 }
 
-/// Shared back button for plugin detail pages. Sits in the bottom action row
-/// next to the page's primary or destructive action.
+/// Shared top-left navigation for plugin detail pages.
 fn plugin_detail_back_button(
     view: &Entity<StewardSettings>,
     i18n: &Localization,
 ) -> impl IntoElement {
     let back_view = view.clone();
     Button::new("plugin-detail-back")
+        .icon(IconName::ArrowLeft)
         .label(i18n.translate("settings-plugin-back"))
-        .outline()
+        .ghost()
         .compact()
         .on_click(move |_, _, cx| {
             back_view.update(cx, |settings, cx| {
@@ -2378,7 +2377,6 @@ fn render_marketplace_detail(
     port: PluginManagementPort,
     snapshot: &PluginManagementSnapshot,
     i18n: &Localization,
-    view: Entity<StewardSettings>,
     request: MarketplaceRequest,
     busy: bool,
     developer_mode: bool,
@@ -2403,18 +2401,14 @@ fn render_marketplace_detail(
                     .child(i18n.translate("settings-plugin-marketplace-entry-missing")),
             )
             .child(
-                h_flex()
-                    .w_full()
-                    .justify_between()
-                    .child(plugin_detail_back_button(&view, i18n))
-                    .child(
-                        Button::new("plugin-marketplace-detail-refresh")
-                            .label(i18n.translate("settings-plugin-refresh"))
-                            .outline()
-                            .compact()
-                            .disabled(busy)
-                            .on_click(move |_, _, _| refresh_port.sync_marketplace()),
-                    ),
+                h_flex().w_full().justify_end().child(
+                    Button::new("plugin-marketplace-detail-refresh")
+                        .label(i18n.translate("settings-plugin-refresh"))
+                        .outline()
+                        .compact()
+                        .disabled(busy)
+                        .on_click(move |_, _, _| refresh_port.sync_marketplace()),
+                ),
             )
             .into_any_element();
     };
@@ -2581,23 +2575,19 @@ fn render_marketplace_detail(
     }
     let install_request = MarketplaceRequest::from(entry);
     card.child(
-        h_flex()
-            .w_full()
-            .justify_between()
-            .child(plugin_detail_back_button(&view, i18n))
-            .child(
-                Button::new(format!("plugin-marketplace-install-{}", entry.id))
-                    .label(i18n.translate("settings-plugin-install"))
-                    .primary()
-                    .compact()
-                    .disabled(
-                        busy || entry.revoked
-                            || (entry.download_url.is_none()
-                                && entry.source == MarketplaceSource::Remote)
-                            || !compatible,
-                    )
-                    .on_click(move |_, _, _| port.install(install_request.clone())),
-            ),
+        h_flex().w_full().justify_end().child(
+            Button::new(format!("plugin-marketplace-install-{}", entry.id))
+                .label(i18n.translate("settings-plugin-install"))
+                .primary()
+                .compact()
+                .disabled(
+                    busy || entry.revoked
+                        || (entry.download_url.is_none()
+                            && entry.source == MarketplaceSource::Remote)
+                        || !compatible,
+                )
+                .on_click(move |_, _, _| port.install(install_request.clone())),
+        ),
     )
     .into_any_element()
 }
@@ -2887,27 +2877,23 @@ fn render_installed_detail(
     let remove_name = plugin.manifest.name.clone();
     let remove_i18n = i18n.clone();
     body = body.child(
-        h_flex()
-            .w_full()
-            .justify_between()
-            .child(plugin_detail_back_button(&view, i18n))
-            .child(
-                Button::new(format!("plugin-detail-remove-{plugin_id}"))
-                    .label(i18n.translate("settings-plugin-remove"))
-                    .danger()
-                    .compact()
-                    .disabled(busy)
-                    .on_click(move |_, window, cx| {
-                        open_remove_plugin_dialog(
-                            window,
-                            cx,
-                            remove_port.clone(),
-                            remove_id.clone(),
-                            remove_name.clone(),
-                            remove_i18n.clone(),
-                        );
-                    }),
-            ),
+        h_flex().w_full().justify_end().child(
+            Button::new(format!("plugin-detail-remove-{plugin_id}"))
+                .label(i18n.translate("settings-plugin-remove"))
+                .danger()
+                .compact()
+                .disabled(busy)
+                .on_click(move |_, window, cx| {
+                    open_remove_plugin_dialog(
+                        window,
+                        cx,
+                        remove_port.clone(),
+                        remove_id.clone(),
+                        remove_name.clone(),
+                        remove_i18n.clone(),
+                    );
+                }),
+        ),
     );
 
     body.into_any_element()
@@ -3722,7 +3708,6 @@ fn render_about_updates(
     };
 
     let check_services = services.clone();
-    let test_services = services.clone();
     let install_services = services.clone();
     let check_settings = settings.clone();
     let mut buttons = h_flex().gap_2().flex_shrink_0().flex_wrap().justify_end();
@@ -3739,16 +3724,6 @@ fn render_about_updates(
                     cx.notify();
                 });
                 check_services.update_port().check_for_updates(true);
-            }),
-    );
-    buttons = buttons.child(
-        Button::new("settings-test-update-prompt")
-            .label(i18n.translate("settings-test-update-prompt"))
-            .outline()
-            .compact()
-            .disabled(busy)
-            .on_click(move |_, _, _| {
-                test_services.update_port().simulate_update_available();
             }),
     );
     if has_update && !simulated_update {

@@ -206,7 +206,6 @@ settings-installing-update = Starting the installer...
 settings-up-to-date = Steward is up to date
 settings-update-check-failed = Could not check for updates
 settings-check-for-updates = Check for Updates
-settings-test-update-prompt = Test Update Prompt
 settings-download-and-install = Download and Install
 settings-update-later = Later
 settings-release-notes = What's new

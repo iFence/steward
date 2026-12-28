@@ -217,7 +217,6 @@ mod tests {
                 "settings-up-to-date",
                 "settings-update-check-failed",
                 "settings-check-for-updates",
-                "settings-test-update-prompt",
                 "settings-download-and-install",
                 "settings-update-later",
                 "settings-release-notes",

@@ -206,7 +206,6 @@ settings-installing-update = インストーラーを起動しています...
 settings-up-to-date = Steward は最新です
 settings-update-check-failed = 更新を確認できませんでした
 settings-check-for-updates = 更新を確認
-settings-test-update-prompt = 更新通知をテスト
 settings-download-and-install = ダウンロードしてインストール
 settings-update-later = 後で
 settings-release-notes = 更新内容
