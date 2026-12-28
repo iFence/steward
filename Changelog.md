@@ -8,6 +8,24 @@ Conventions:
 - The content below the heading is what appears in the GitHub Release body and the in-app update dialog
 - End each version section with `---` or by starting the next version heading
 
+## v0.4.3
+
+- **Launcher update notices**: When automatic update checks are enabled,
+  Steward checks for a newer release when the launcher opens, at most once
+  every 15 minutes. An available update appears at the top of launcher results,
+  opens the Updates section of Settings, and can be dismissed for that version.
+- **Plugin detail navigation**: Plugin detail pages now place a compact
+  arrow-and-label Back control at the top-left. Install, refresh, and removal
+  actions remain right-aligned in the bottom action area.
+- **Plugin window lifecycle**: Closing or returning from a plugin window now
+  completes as a clean shutdown, avoids a false runtime error, and preserves
+  the handoff back to the launcher.
+- **Settings polish**: Removed redundant page descriptions and terminal
+  sentence punctuation from setting text, and improved wrapping and alignment
+  for update actions.
+
+---
+
 ## v0.4.2
 
 - **Plugin detail pages**: The Plugins page now separates **Installed** and
