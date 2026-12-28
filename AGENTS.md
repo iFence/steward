@@ -35,7 +35,7 @@ Steward plugin host process (one per open plugin window)
 
 ## Module breakdown
 
-- Workspace root `Cargo.toml` (resolver 2, edition 2021, version 0.4.2)
+- Workspace root `Cargo.toml` (resolver 2, edition 2021, version 0.4.3)
   declares shared versions in `[workspace.dependencies]`.
 - Rust crates live under `crates/`:
 
