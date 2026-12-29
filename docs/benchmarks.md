@@ -1,5 +1,30 @@
 # Steward Benchmarks
 
+## v0.4.3 Local P0 Revalidation
+
+Environment: local Windows development sandbox, optimized `--release` build,
+2026-12-28. The run used an isolated process/hotkey namespace while two existing
+Steward debug instances remained open, so this is local evidence and not a
+clean-VM acceptance result.
+
+| Metric | Result |
+|---|---:|
+| Release executable | 57,011,712 bytes |
+| Release executable SHA-256 | `76ba07d82ea7942a4b108b25d058fdf3031181ae527af64b5ebedbc27e88042d` |
+| Local v0.4.3 MSI | 25,796,608 bytes |
+| Local v0.4.3 MSI SHA-256 | `b59913633f3b576cd4ed9f9998991a9d6ac5a445853861c959e1fba0efc91942` |
+| Cold start to tray-ready | 576 ms |
+| Tray-only RSS | 105.8 MiB working set / 52.8 MiB private |
+| Launcher-open RSS | 96.5 MiB working set / 41.1 MiB private |
+| First summon | 54 ms |
+| Summon p95, 20 samples | 49 ms |
+| Hidden plugin VMs at tray-ready | 0 |
+| Hidden plugin host processes at tray-ready | 0 |
+
+The 20-sample summon p95 met the 50 ms local target; the first summon itself was
+54 ms. The clean-Windows-VM measurement remains required before closing the P0
+performance gate.
+
 ## v0.3.0 NSH Functional Evidence
 
 Environment: Windows development machine, debug build. Recorded 2026-10-27.

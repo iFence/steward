@@ -8,7 +8,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/iFence/steward?style=flat-square&color=orange" alt="License"></a>
   <a href="https://github.com/iFence/steward/releases"><img src="https://img.shields.io/github/downloads/iFence/steward/total?style=flat-square&color=blue" alt="Downloads"></a>
   <a href="https://github.com/iFence/steward/releases/latest"><img src="https://img.shields.io/github/v/release/iFence/steward?style=flat-square&color=green" alt="Version"></a>
-  <img src="https://img.shields.io/badge/MSRV-1.97-red?style=flat-square" alt="MSRV">
+  <img src="https://img.shields.io/badge/MSRV-1.100.0-red?style=flat-square" alt="MSRV">
   <img src="https://img.shields.io/badge/platform-Windows-lightgrey?style=flat-square" alt="Platform">
   <a href="https://github.com/iFence/steward"><img src="https://img.shields.io/github/stars/iFence/steward?style=social" alt="Stars"></a>
 </p>
@@ -42,12 +42,12 @@ steward/
 │   ├── app/                 GPUI Fast shell and isolated plugin host processes
 │   ├── core-engine/         application search and matching
 │   ├── plugin-host/         signed package verification and route catalog
-│   ├── plugin-registry/     plugin.json v2 metadata cache
+│   ├── plugin-registry/     plugin.json v2/v3 metadata cache
 │   ├── storage/             SQLite and settings
 │   └── ui-components/       NSH Rust launcher components
 ├── packages/
 │   ├── extension-api/       typed Steward host calls for TSX plugins
-│   └── plugins/             Calendar, Clipboard History, and official examples
+│   └── plugins/             six official plugin applications
 ├── assets/nsh/              release trust roots
 ├── docs/                    architecture, migration, API, release records
 └── scripts/                 plugin packaging, MSI, and benchmarks
@@ -65,7 +65,7 @@ Prerequisites:
 Install the matching NSH CLI:
 
 ```powershell
-cargo install --locked --version 0.10.1 nsh-cli
+cargo install --locked --version 0.11.1 nsh-cli
 ```
 
 Build and run:
@@ -142,7 +142,7 @@ Each official plugin has:
 ```text
 App.tsx          NSH TSX application
 nsh.json         NSH package metadata
-plugin.json      Steward v2 routing metadata
+plugin.json      Steward v3 routing metadata (v2 remains readable)
 App.test.tsx     headless NSH test
 ```
 
@@ -199,7 +199,7 @@ git push origin calendar-v0.3.2
 - [NSH plugin API](docs/nsh-plugin-api.md)
 - [Plugin development and local testing (Chinese)](docs/plugin-development-zh-CN.md)
 - [Plugin ecosystem, CLI, marketplace, and policy](docs/plugin-ecosystem.md)
-- [Plugin manifest v2](docs/plugin-manifest-spec.md)
+- [Plugin manifest v3](docs/plugin-manifest-spec.md)
 - [Performance benchmarks](docs/benchmarks.md)
 - [Roadmap](docs/roadmap.md)
 - [Changelog](Changelog.md)

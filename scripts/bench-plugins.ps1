@@ -11,7 +11,10 @@ param(
     [int]$Iterations = 20,
     [string]$OutDir = (Join-Path $PSScriptRoot "..\target\benchmarks"),
     [string]$PackagePath = "",
-    [string]$TrustRootFile = ""
+    [string]$TrustRootFile = "",
+    # Optional isolated namespace for local smoke runs beside an existing app.
+    # The release acceptance VM run leaves this empty and requires exclusivity.
+    [string]$InstanceSuffix = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,8 +23,11 @@ $Exe = (Resolve-Path -LiteralPath $Exe).Path
 if (-not (Test-Path -LiteralPath $Exe)) {
     throw "release executable not found: $Exe"
 }
-if (Get-Process steward-app -ErrorAction SilentlyContinue) {
+if (-not $InstanceSuffix -and (Get-Process steward-app -ErrorAction SilentlyContinue)) {
     throw "stop every existing steward-app process before running the plugin benchmark"
+}
+if ($InstanceSuffix -and $InstanceSuffix -notmatch "^[A-Za-z0-9._-]+$") {
+    throw "-InstanceSuffix may contain only letters, digits, dot, underscore, and hyphen"
 }
 if ($Iterations -lt 1) {
     throw "-Iterations must be at least 1"
@@ -70,6 +76,8 @@ $oldTitle = $env:STEWARD_SMOKE_TITLE
 $oldPresentation = $env:STEWARD_SMOKE_PRESENTATION
 $oldRepeat = $env:STEWARD_SMOKE_REPEAT
 $oldRepeatDelay = $env:STEWARD_SMOKE_REPEAT_DELAY_MS
+$oldInstanceSuffix = $env:STEWARD_INSTANCE_SUFFIX
+$oldSummonHotkey = $env:STEWARD_SUMMON_HOTKEY
 
 function Read-Metric([string]$Path, [string]$Event) {
     if (-not (Test-Path -LiteralPath $Path)) {
@@ -123,6 +131,13 @@ function Wait-ProcessGone([int]$ProcessId, [int]$TimeoutMs = 5000) {
 try {
     $env:STEWARD_DATA_DIR = $dataDir
     $env:STEWARD_PLUGINS_DIR = $pluginRoot
+    if ($InstanceSuffix) {
+        $env:STEWARD_INSTANCE_SUFFIX = $InstanceSuffix
+        $env:STEWARD_SUMMON_HOTKEY = "control+alt+shift+Comma"
+    } else {
+        Remove-Item Env:STEWARD_INSTANCE_SUFFIX -ErrorAction SilentlyContinue
+        Remove-Item Env:STEWARD_SUMMON_HOTKEY -ErrorAction SilentlyContinue
+    }
     if ($TrustRootFile) {
         $env:STEWARD_NSH_TRUST_ROOT = (Get-Content -Raw -LiteralPath $TrustRootFile).Trim()
     }
@@ -176,7 +191,7 @@ try {
                 if ($process.HasExited) {
                     throw "iteration $i exited before producing metrics (exit $($process.ExitCode))"
                 }
-                throw "iteration $i did not produce first-frame and focus metrics"
+                throw "iteration $i did not produce first-frame and focus metrics; a first-use sensitive-capability prompt or launch failure keeps the plugin host from starting"
             }
             $firstFrame += (Read-Metric $metricsPath "plugin_first_frame" |
                     Select-Object -First 1).duration_ms
@@ -232,6 +247,7 @@ try {
         pluginHostPeakRssSamplesMB = @($pluginRss)
         aggregatePeakRssSamplesMB = @($aggregateRss)
         pluginHostHandleSamples = @($pluginHandles)
+        instanceSuffix = $InstanceSuffix
     }
     $summaryPath = Join-Path $runDir "summary.json"
     $summary | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 -LiteralPath $summaryPath
@@ -248,4 +264,6 @@ try {
     $env:STEWARD_SMOKE_PRESENTATION = $oldPresentation
     $env:STEWARD_SMOKE_REPEAT = $oldRepeat
     $env:STEWARD_SMOKE_REPEAT_DELAY_MS = $oldRepeatDelay
+    $env:STEWARD_INSTANCE_SUFFIX = $oldInstanceSuffix
+    $env:STEWARD_SUMMON_HOTKEY = $oldSummonHotkey
 }

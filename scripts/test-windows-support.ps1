@@ -81,8 +81,11 @@ Add-Type @"
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 
 public static class StewardWin32Support {
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
     [StructLayout(LayoutKind.Sequential)]
     public struct POINT {
         public int X;
@@ -127,6 +130,12 @@ public static class StewardWin32Support {
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr FindWindowW(string className, string windowName);
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(IntPtr hWnd, StringBuilder className, int maxCount);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextW(IntPtr hWnd, StringBuilder title, int maxCount);
 
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
@@ -238,6 +247,34 @@ public static class StewardWin32Support {
         );
         return monitors.ToArray();
     }
+
+    public static IntPtr FindWindowForProcess(string className, string title, uint processId) {
+        IntPtr match = IntPtr.Zero;
+        EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+            uint owner;
+            GetWindowThreadProcessId(hWnd, out owner);
+            if (owner != processId) {
+                return true;
+            }
+            if (className != null) {
+                StringBuilder actual = new StringBuilder(256);
+                GetClassNameW(hWnd, actual, actual.Capacity);
+                if (actual.ToString() != className) {
+                    return true;
+                }
+            }
+            if (title != null) {
+                StringBuilder actual = new StringBuilder(1024);
+                GetWindowTextW(hWnd, actual, actual.Capacity);
+                if (actual.ToString() != title) {
+                    return true;
+                }
+            }
+            match = hWnd;
+            return false;
+        }, IntPtr.Zero);
+        return match;
+    }
 }
 "@
 
@@ -286,16 +323,11 @@ function Wait-Metric([string]$Event, [int]$TimeoutMs = 10000) {
 function Find-Window([string]$ClassName, [string]$Title, [int]$ProcessId) {
     $classArg = if ($ClassName) { $ClassName } else { [NullString]::Value }
     $titleArg = if ($Title) { $Title } else { [NullString]::Value }
-    $hwnd = [StewardWin32Support]::FindWindowW($classArg, $titleArg)
-    if ($hwnd -eq [IntPtr]::Zero) {
-        return [IntPtr]::Zero
-    }
-    $ownerPid = 0
-    [void][StewardWin32Support]::GetWindowThreadProcessId($hwnd, [ref]$ownerPid)
-    if ($ownerPid -eq $ProcessId) {
-        return $hwnd
-    }
-    return [IntPtr]::Zero
+    return [StewardWin32Support]::FindWindowForProcess(
+        $classArg,
+        $titleArg,
+        [uint32]$ProcessId
+    )
 }
 
 function Read-SummonHotkey([string]$Hotkey) {

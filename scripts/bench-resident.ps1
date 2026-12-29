@@ -24,7 +24,11 @@ param(
     # current binding or the synthetic WM_HOTKEY is ignored.
     [string]$SummonHotkey = "alt+Space",
     [int]$Samples = 20,
-    [string]$DataDir = ""
+    [string]$DataDir = "",
+    # Optional isolated process/hotkey namespace for local smoke runs. A
+    # normative clean-VM run leaves this empty: the script then requires
+    # exclusive ownership and stops stale instances before measuring.
+    [string]$InstanceSuffix = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -41,19 +45,39 @@ $DataDir = (Resolve-Path -LiteralPath $DataDir).Path
 $oldDataDir = $env:STEWARD_DATA_DIR
 $oldPluginsDir = $env:STEWARD_PLUGINS_DIR
 $oldMetricsPath = $env:STEWARD_METRICS_PATH
+$oldInstanceSuffix = $env:STEWARD_INSTANCE_SUFFIX
+$oldSummonHotkey = $env:STEWARD_SUMMON_HOTKEY
 $env:STEWARD_DATA_DIR = $DataDir
 $env:STEWARD_PLUGINS_DIR = Join-Path $DataDir "plugins"
 New-Item -ItemType Directory -Force -Path $env:STEWARD_PLUGINS_DIR | Out-Null
 $metricsPath = Join-Path $DataDir "metrics.jsonl"
 Remove-Item -LiteralPath $metricsPath -ErrorAction SilentlyContinue
 $env:STEWARD_METRICS_PATH = $metricsPath
+if ($InstanceSuffix) {
+    if ($InstanceSuffix -notmatch "^[A-Za-z0-9._-]+$") {
+        throw "-InstanceSuffix may contain only letters, digits, dot, underscore, and hyphen"
+    }
+    $env:STEWARD_INSTANCE_SUFFIX = $InstanceSuffix
+    if (-not $PSBoundParameters.ContainsKey("SummonHotkey")) {
+        $SummonHotkey = "control+alt+shift+Comma"
+    }
+    $env:STEWARD_SUMMON_HOTKEY = $SummonHotkey
+} else {
+    Remove-Item Env:STEWARD_INSTANCE_SUFFIX -ErrorAction SilentlyContinue
+    Remove-Item Env:STEWARD_SUMMON_HOTKEY -ErrorAction SilentlyContinue
+}
 
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class Win32Bench {
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr FindWindowW(string lpClassName, string lpWindowName);
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
     [DllImport("user32.dll")]
     public static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
@@ -66,6 +90,38 @@ public static class Win32Bench {
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
     [DllImport("user32.dll")]
     public static extern uint GetLastError();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(IntPtr hWnd, StringBuilder className, int maxCount);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextW(IntPtr hWnd, StringBuilder title, int maxCount);
+
+    public static IntPtr FindWindowForProcess(string className, string title, uint processId) {
+        IntPtr match = IntPtr.Zero;
+        EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+            uint owner;
+            GetWindowThreadProcessId(hWnd, out owner);
+            if (owner != processId) {
+                return true;
+            }
+            if (className != null) {
+                StringBuilder actual = new StringBuilder(256);
+                GetClassNameW(hWnd, actual, actual.Capacity);
+                if (actual.ToString() != className) {
+                    return true;
+                }
+            }
+            if (title != null) {
+                StringBuilder actual = new StringBuilder(1024);
+                GetWindowTextW(hWnd, actual, actual.Capacity);
+                if (actual.ToString() != title) {
+                    return true;
+                }
+            }
+            match = hWnd;
+            return false;
+        }, IntPtr.Zero);
+        return match;
+    }
 }
 "@
 
@@ -128,26 +184,14 @@ if (-not $PSBoundParameters.ContainsKey('SummonHotkey')) {
 $SummonHotkeyId = Get-HotkeyId $ResolvedHotkey
 Write-Host "using summon hotkey '$ResolvedHotkey' -> WM_HOTKEY id 0x$('{0:X}' -f $SummonHotkeyId)"
 
-function Get-WindowPid([IntPtr]$hWnd) {
-    $pidOut = 0
-    [void][Win32Bench]::GetWindowThreadProcessId($hWnd, [ref]$pidOut)
-    return $pidOut
-}
-
 function Find-HotkeyWindow([int]$AppPid) {
-    $h = [Win32Bench]::FindWindowW("global_hotkey_app", [NullString]::Value)
-    if ($h -ne [IntPtr]::Zero -and (Get-WindowPid $h) -eq $AppPid) { return $h }
-    return [IntPtr]::Zero
+    return [Win32Bench]::FindWindowForProcess("global_hotkey_app", [NullString]::Value, [uint32]$AppPid)
 }
 function Find-TrayWindow([int]$AppPid) {
-    $h = [Win32Bench]::FindWindowW("tray_icon_app", [NullString]::Value)
-    if ($h -ne [IntPtr]::Zero -and (Get-WindowPid $h) -eq $AppPid) { return $h }
-    return [IntPtr]::Zero
+    return [Win32Bench]::FindWindowForProcess("tray_icon_app", [NullString]::Value, [uint32]$AppPid)
 }
 function Find-LauncherWindow([int]$AppPid) {
-    $h = [Win32Bench]::FindWindowW([NullString]::Value, "Steward")
-    if ($h -ne [IntPtr]::Zero -and (Get-WindowPid $h) -eq $AppPid) { return $h }
-    return [IntPtr]::Zero
+    return [Win32Bench]::FindWindowForProcess([NullString]::Value, "Steward", [uint32]$AppPid)
 }
 
 function Wait-Until([scriptblock]$Condition, [int]$TimeoutMs = 15000) {
@@ -187,8 +231,12 @@ function Get-MetricValues([string]$Event) {
     )
 }
 
-# Stop any existing dev instances so hotkey/tray registration is clean.
-Get-Process steward-app -ErrorAction SilentlyContinue | Stop-Process -Force
+# A normative run needs exclusive hotkey/tray ownership. Isolated local smoke
+# runs use a unique instance suffix instead, so an existing Steward process is
+# left untouched.
+if (-not $InstanceSuffix) {
+    Get-Process steward-app -ErrorAction SilentlyContinue | Stop-Process -Force
+}
 
 $p = Start-Process -FilePath $Exe -PassThru
 try {
@@ -288,6 +336,7 @@ if ($firstMs -lt 0) {
         summonSamplesMs = @($summonSamples)
         hiddenPluginVmsAtTrayReady = $hiddenVm.value
         hiddenPluginHostProcessesAtTrayReady = $hiddenHosts.value
+        instanceSuffix = $InstanceSuffix
     }
     $summaryPath = Join-Path $DataDir "summary.json"
     $summary | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 -LiteralPath $summaryPath
@@ -298,4 +347,6 @@ if ($firstMs -lt 0) {
     $env:STEWARD_DATA_DIR = $oldDataDir
     $env:STEWARD_PLUGINS_DIR = $oldPluginsDir
     $env:STEWARD_METRICS_PATH = $oldMetricsPath
+    $env:STEWARD_INSTANCE_SUFFIX = $oldInstanceSuffix
+    $env:STEWARD_SUMMON_HOTKEY = $oldSummonHotkey
 }

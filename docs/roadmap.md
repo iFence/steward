@@ -64,11 +64,12 @@ Required before the NSH release is considered complete:
 - [ ] blocked: install and launch all official plugins through the production
       trust root.
 
-Local Release evidence is recorded in [benchmarks.md](benchmarks.md). The final
-local summon run measured 60 ms p95, above the 50 ms gate, so measurement is
-complete but the performance gate remains open. Implementation is complete;
-acceptance is blocked because the current environment has no clean Windows VM,
-elevated installer lifecycle, or production-signed plugin artifacts.
+Local Release evidence is recorded in [benchmarks.md](benchmarks.md). The
+2026-12-28 isolated local revalidation measured 49 ms summon p95 over 20
+samples, meeting the 50 ms target locally; the first summon was 54 ms.
+Implementation is complete, but acceptance remains blocked because the current
+environment has no clean Windows VM, elevated installer lifecycle, or
+production-signed plugin artifacts.
 
 ## Plugin Process Isolation (Phase 3)
 

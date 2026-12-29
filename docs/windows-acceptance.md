@@ -52,7 +52,47 @@ $report = Join-Path $env:TEMP "steward-diagnostics.json"
 manifest/package 哈希，以及最近日志中的错误行。报告用于定位启动、托盘、
 包校验和混合 DPI 问题；完整日志仍位于 `%APPDATA%\Steward\logs`。
 
-## 当前执行记录
+## 当前执行记录（2026-12-29 本地准备）
+
+代码基线：`v0.4.3`（`835af24`）加本次 P0 验收工具加固。当前会话不是管理员、
+不是干净 VM，也没有生产发布密钥；以下结果只表示本地实现和自动化已就绪，
+不能替代最终干净 VM 签收。
+
+| 用例             | 状态                 | 证据或未执行原因                                                                                                                                          |
+| ---------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P0-A01           | 通过                 | 两个生产信任根均通过格式、长度、唯一性检查；SHA-256 与下方记录一致                                                                                           |
+| P0-A02           | 当前版本未执行       | 当前环境未配置 `STEWARD_NSH_RELEASE_KEY` / `STEWARD_NSH_RELEASE_CERT`；历史 v0.3.1 生产签名记录仍保留在下方                                                  |
+| P0-A03           | 通过                 | `cargo fmt --all --check`、workspace Clippy 和 `cargo test --workspace` 全部通过：310 passed，2 intentionally ignored                                           |
+| P0-A04           | 通过                 | `pnpm lint`、`format:check`、`typecheck`、`build` 全部通过；使用精确 NSH CLI `0.11.1` 构建并测试六个官方插件，28 个插件测试全部通过                            |
+| P0-A05           | 通过（本地隔离）     | 20 次采样唤醒 p95 为 49 ms，首次唤醒 54 ms，隐藏 VM/宿主均为 0；干净 VM 仍需复测                                                                          |
+| P0-A06           | 本地未通过，待干净 VM | Calendar 新数据目录先进入首次权限确认，不能产生首帧；Secret Notes 在已有两个调试 Steward 实例的共享机器上测得首帧 p95 952.33 ms、聚焦 p95 106.7 ms，不作为通过证据 |
+| P0-A07           | 未执行               | 当前会话不是管理员；生命周期脚本仍拒绝非干净安装目标                                                                                                        |
+| P0-A08           | 未执行               | 当前会话不是管理员，也没有干净验收 VM；脚本已补充运行中升级、自启动同步、数据保留和证据 JSON                                                                |
+| P0-A09           | 部分通过             | 托盘/热键创建与销毁、单实例、诊断报告、混合 DPI 放置逻辑和插件校验失败在非交互 smoke 中通过；真实 IME、混合 DPI 和自启动按预期未执行                       |
+| P0-M01 至 P0-M12 | 未完成               | 仍需交互式 Windows 11 23H2+ 验收 VM、真实中文 IME、第二显示器和生产签名制品                                                                              |
+
+本地自动化补充证据：
+
+- `cargo test --workspace` 的 Windows process-tree 用例已改为直接查询 Job
+  Object 活跃进程数，不再依赖 PowerShell 写 PID 文件；完整 workspace 测试无失败。
+- `scripts/test-pdx1-external.ps1`：仓库外插件只使用发布 SDK tarball 完成安装、
+  typecheck、test、构建、签名、验证、准入、安装和脚手架复验。
+- `scripts/test-pdx2-development.ps1`：隔离开发目录、同版本替换、静态重载队列、
+  `doctor` 和开发模式诊断均通过。
+- `scripts/test-pdx4-operations.ps1`：三发布者、轮换、隔离、公开准入、隔离区与
+  根签名吊销夹具全部通过。
+- `scripts/test-pdx5-secrets.ps1`：契约、Rust 宿主、SDK 和两个消费者通过。
+
+本次本地归档输入：
+
+- Release 可执行文件：57,011,712 字节，SHA-256
+  `76ba07d82ea7942a4b108b25d058fdf3031181ae527af64b5ebedbc27e88042d`。
+- 本地 MSI：`steward-app-0.4.3-x86_64.msi`，25,796,608 字节，SHA-256
+  `b59913633f3b576cd4ed9f9998991a9d6ac5a445853861c959e1fba0efc91942`。
+- 可用于大版本升级路径的上一版 MSI：`steward-app-0.3.2-x86_64.msi`，
+  SHA-256 `2ad516064982ad1f94883f1360af69e0e0dd4e79ebf15a5a91997cd139625dec`。
+
+## 历史执行记录（2026-11-17）
 
 记录时间：2026-11-17。代码提交：
 `f91f19436c6cead116b0eb3a1fd22ed5ddb64a7e`。

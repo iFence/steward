@@ -666,6 +666,30 @@ impl ProcessJob {
             windows_sys::Win32::System::JobObjects::TerminateJobObject(self.handle, 1);
         }
     }
+
+    #[cfg(test)]
+    fn active_processes(&self) -> std::io::Result<u32> {
+        use std::mem::size_of;
+        use windows_sys::Win32::System::JobObjects::{
+            JobObjectBasicAccountingInformation, QueryInformationJobObject,
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        };
+
+        let mut accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        let queried = unsafe {
+            QueryInformationJobObject(
+                self.handle,
+                JobObjectBasicAccountingInformation,
+                (&mut accounting as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+                size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        if queried == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(accounting.ActiveProcesses)
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -740,73 +764,51 @@ mod tests {
     fn execution_job_terminates_the_whole_process_tree() {
         use std::os::windows::process::CommandExt;
         use std::time::{Duration, Instant};
-        use windows_sys::Win32::Foundation::{CloseHandle, FALSE, WAIT_OBJECT_0};
-        use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
-        use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject};
 
-        let pid_path = std::env::temp_dir().join(format!(
-            "steward-exec-tree-{}-{}.txt",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let stderr_path = pid_path.with_extension("stderr.txt");
-        let child_pid_path = pid_path.to_string_lossy().replace('\'', "''");
-        let stderr = std::fs::File::create(&stderr_path).unwrap();
-        let mut root = Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-Command",
-                &format!(
-                    "Set-Content -LiteralPath '{child_pid_path}' -Value 'started'; \
-                     Start-Sleep -Milliseconds 500; \
-                     $p=Start-Process ping.exe -ArgumentList '-n','20','127.0.0.1' \
-                     -WindowStyle Hidden -PassThru; \
-                     Set-Content -LiteralPath '{child_pid_path}' -Value $p.Id; \
-                     Start-Sleep -Seconds 20"
-                ),
-            ])
+        // `cmd.exe` waits for the external `ping.exe` child. Querying the Job
+        // Object directly avoids relying on a PowerShell child writing a PID
+        // marker, which made this regression fixture environment-dependent.
+        let mut root = Command::new("cmd.exe")
+            .args(["/D", "/S", "/C", "ping.exe -n 20 127.0.0.1 >NUL"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(stderr)
+            .stderr(Stdio::null())
             .creation_flags(0x0800_0000)
             .spawn()
             .unwrap();
         let job = ProcessJob::attach(&root).unwrap();
 
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let descendant_pid = loop {
-            if let Ok(value) = std::fs::read_to_string(&pid_path) {
-                if let Ok(pid) = value.trim().parse::<u32>() {
-                    break pid;
-                }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let active = job.active_processes().unwrap();
+            if active >= 2 {
+                break;
+            }
+            if let Some(status) = root.try_wait().unwrap() {
+                panic!("root exited before creating a descendant: {status:?}");
             }
             if Instant::now() >= deadline {
-                let error = std::fs::read_to_string(&stderr_path).unwrap_or_default();
-                let marker = std::fs::read_to_string(&pid_path).unwrap_or_default();
-                let status = root.try_wait().ok().flatten();
-                panic!(
-                    "descendant process was not created; status={status:?}; marker={marker}; stderr={error}"
-                );
+                panic!("descendant process was not created; active job process count is {active}");
             }
-            std::thread::sleep(Duration::from_millis(25));
-        };
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
         job.terminate();
         let _ = root.kill();
         let _ = root.wait();
 
-        let descendant = unsafe { OpenProcess(SYNCHRONIZE, FALSE, descendant_pid) };
-        if !descendant.is_null() {
-            let waited = unsafe { WaitForSingleObject(descendant, 5_000) };
-            unsafe {
-                CloseHandle(descendant);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let active = job.active_processes().unwrap();
+            if active == 0 {
+                break;
             }
-            assert_eq!(waited, WAIT_OBJECT_0, "descendant survived job termination");
+            assert!(
+                Instant::now() < deadline,
+                "{active} process(es) survived job termination"
+            );
+            std::thread::sleep(Duration::from_millis(20));
         }
-        std::fs::remove_file(pid_path).ok();
-        std::fs::remove_file(stderr_path).ok();
     }
 
     #[cfg(target_os = "windows")]

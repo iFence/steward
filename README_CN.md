@@ -8,7 +8,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/iFence/steward?style=flat-square&color=orange" alt="License"></a>
   <a href="https://github.com/iFence/steward/releases"><img src="https://img.shields.io/github/downloads/iFence/steward/total?style=flat-square&color=blue" alt="Downloads"></a>
   <a href="https://github.com/iFence/steward/releases/latest"><img src="https://img.shields.io/github/v/release/iFence/steward?style=flat-square&color=green" alt="Version"></a>
-  <img src="https://img.shields.io/badge/MSRV-1.97-red?style=flat-square" alt="MSRV">
+  <img src="https://img.shields.io/badge/MSRV-1.100.0-red?style=flat-square" alt="MSRV">
   <img src="https://img.shields.io/badge/platform-Windows-lightgrey?style=flat-square" alt="Platform">
   <a href="https://github.com/iFence/steward"><img src="https://img.shields.io/github/stars/iFence/steward?style=social" alt="Stars"></a>
 </p>
@@ -40,12 +40,12 @@ steward/
 │   ├── app/                 GPUI Fast 外壳与隔离的插件宿主进程
 │   ├── core-engine/         应用搜索与匹配
 │   ├── plugin-host/         签名包校验与路由目录
-│   ├── plugin-registry/     plugin.json v2 元数据缓存
+│   ├── plugin-registry/     plugin.json v2/v3 元数据缓存
 │   ├── storage/             SQLite 与设置
 │   └── ui-components/       NSH Rust 启动器组件
 ├── packages/
 │   ├── extension-api/       TSX 插件使用的 Steward 宿主调用类型
-│   └── plugins/             Calendar、Clipboard History 与官方示例
+│   └── plugins/             六个官方插件应用
 ├── assets/nsh/              Release 信任根
 ├── docs/                    架构、迁移、API 与发布记录
 └── scripts/                 插件打包、MSI 与基准脚本
@@ -63,7 +63,7 @@ steward/
 安装匹配版本的 NSH CLI：
 
 ```powershell
-cargo install --locked --version 0.10.1 nsh-cli
+cargo install --locked --version 0.11.1 nsh-cli
 ```
 
 构建与运行：
@@ -144,7 +144,7 @@ cargo run -p steward-plugin-cli --bin steward-plugin -- `
 ```text
 App.tsx          NSH TSX 应用
 nsh.json         NSH 包元数据
-plugin.json      Steward v2 路由元数据
+plugin.json      Steward v3 路由元数据（仍兼容 v2）
 App.test.tsx     NSH 无头测试
 ```
 
@@ -199,7 +199,7 @@ git push origin calendar-v0.3.2
 - [NSH 迁移计划与状态](docs/nsh-migration.md)
 - [NSH 插件 API](docs/nsh-plugin-api.md)
 - [插件开发与本地测试](docs/plugin-development-zh-CN.md)
-- [插件 manifest v2](docs/plugin-manifest-spec.md)
+- [插件 manifest v3](docs/plugin-manifest-spec.md)
 - [性能基准](docs/benchmarks.md)
 - [Roadmap](docs/roadmap.md)
 - [更新日志](Changelog-zh-CN.md)
