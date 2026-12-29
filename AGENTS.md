@@ -55,6 +55,14 @@ Steward plugin host process (one per open plugin window)
   `packages/plugins/`.
 - Rust crates use the `steward-*` package prefix.
 
+## Code organization
+
+- Keep every handwritten source file under `crates/` and `packages/` at or
+  below 2,000 physical lines. Split by responsibility before the file crosses
+  the limit; do not add catch-all utility modules.
+- Generated code, generated type caches such as `.nsh/`, and lockfiles are
+  excluded from this limit.
+
 ## Performance and isolation
 
 - Track cold start, RSS, summon latency, and plugin first-frame latency in
