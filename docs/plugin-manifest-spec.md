@@ -1,6 +1,7 @@
 # Steward Plugin Manifest v3
 
-> Status: implemented. Schema v2 remains readable for existing packages.
+> Delivery status lives only in [status.md](status.md). Schema v2 remains
+> readable for existing packages.
 
 `plugin.json` describes Steward launcher routing and optional host-rendered
 preference metadata. Executable code, capabilities, assets, and UI come from

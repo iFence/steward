@@ -201,25 +201,14 @@ git push origin calendar-v0.3.2
 - [Plugin ecosystem, CLI, marketplace, and policy](docs/plugin-ecosystem.md)
 - [Plugin manifest v3](docs/plugin-manifest-spec.md)
 - [Performance benchmarks](docs/benchmarks.md)
+- [Delivery status](docs/status.md)
 - [Roadmap](docs/roadmap.md)
 - [Changelog](Changelog.md)
 
 ## Milestones
 
-- [x] M0: GPUI launcher shell, tray, and global hotkey
-- [x] M1: application launcher MVP
-- [x] NSH-0: migration decisions and contracts
-- [x] NSH-1: GPUI Fast and NSH embedding
-- [x] NSH-2: NSH Rust launcher and GPUI Kit settings
-- [x] NSH-3: NSH plugin windows and official plugin migration
-- [ ] NSH-4: implementation and local release measurements complete; blocked on
-      clean-VM and production-artifact acceptance
-- [ ] Plugin process isolation (Phase 3): implementation complete; blocked on
-      clean-VM acceptance
-- [ ] M4 Windows support polish: implementation complete; blocked on clean-VM,
-      mixed-DPI, and interactive IME acceptance
-- [x] M5 plugin ecosystem v1: scaffolding, inspection UI, local marketplace,
-      publisher/revocation flows, lifecycle policies, and automated checks
+Current milestone states and release gates are maintained in one place:
+[Delivery status](docs/status.md).
 
 ## Acknowledgements
 

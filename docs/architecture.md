@@ -1,7 +1,8 @@
 # Steward Architecture
 
-> Current architecture as of v0.4.3. The migration plan, evidence, and release
-> gates are in [nsh-migration.md](nsh-migration.md).
+> Current architecture as of v0.4.3. Delivery status and release gates live in
+> [status.md](status.md). Migration decisions and evidence are in
+> [nsh-migration.md](nsh-migration.md).
 >
 > The tracked plugin-platform responsibilities and hardening work are in
 > [plugin-platform-refactor.md](plugin-platform-refactor.md).

@@ -1,7 +1,7 @@
 # Steward Plugin SDK Distribution
 
-> Status: PDX-3 complete. The release workflow publishes the stable `1.1.0`
-> SDK with the next tagged Steward release.
+> Delivery status lives only in [status.md](status.md). The release workflow
+> publishes versioned SDK artifacts from `host-api-vX.Y.Z` tags.
 
 `@steward/extension-api` is the only Steward-specific TypeScript dependency for
 a third-party command-oriented plugin. It is built into JavaScript with

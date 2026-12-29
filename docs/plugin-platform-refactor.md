@@ -1,16 +1,7 @@
 # Steward Plugin Platform Refactor
 
-> Status: implementation tracked here. Phases 1 and 2 are complete. Phase 3
-> process isolation implementation is complete and blocked on clean-VM
-> acceptance. Phase 4 PC-0 contract, inspection, persisted-grant launch
-> enforcement, feature discovery, audit hooks, Settings consent/revocation, and
-> official plugin migration are complete. PC-1 hosted preferences, toast,
-> confirmation, and progress APIs are complete. PC-2 scoped filesystem and
-> system-open APIs and PC-3 scoped HTTPS plus controlled execution are also
-> complete. PC-4 managed embedded presentation and navigation are complete.
-> PC-5/PDX-4 public admission and ecosystem operations are implemented;
-> clean-VM acceptance and production independent-publisher evidence remain
-> open.
+> Delivery status lives only in [status.md](status.md). This document defines
+> the refactor scope, invariants, and implementation evidence.
 
 ## Invariants
 
@@ -25,58 +16,43 @@
   isolation, resource containment, capability review, publisher operations,
   and clean-VM acceptance are complete.
 
-## Status
-
-| Area                                                 | Status                                      |
-| ---------------------------------------------------- | ------------------------------------------- |
-| Phase 1: launch and diagnostics hardening            | Complete                                    |
-| Phase 2: responsibility and dependency split         | Complete                                    |
-| Phase 3: one process per plugin window               | Blocked on clean-VM acceptance              |
-| Phase 4: capability foundation (PC-0)                | Complete                                    |
-| Phase 4: preferences and feedback (PC-1)             | Complete                                    |
-| Phase 4: scoped filesystem and system open (PC-2)    | Complete                                    |
-| Phase 4: network and controlled execution (PC-3)     | Complete                                    |
-| Phase 4: embedded presentation and navigation (PC-4) | Complete                                    |
-| Phase 4: third-party marketplace admission (PC-5)    | Implementation complete; acceptance blocked |
-
-M5 local ecosystem infrastructure is complete: package scaffolding,
-inspection UI, staged lifecycle operations, rollback history, a local
-marketplace index, publisher identity, revocation application, and automated
-policy checks. It does not yet admit public third-party publishers into a
-live hosted marketplace. Automated public-admission review, strict marketplace
-indexing, publisher registration/key lifecycle, operator audit, quarantine, and
-root-signed revocation responses are implemented; clean-VM and production
-independent-publisher acceptance remain Phase 4 gates.
+M5 local ecosystem infrastructure covers package scaffolding, inspection UI,
+staged lifecycle operations, rollback history, a local marketplace index,
+publisher identity, revocation application, and automated policy checks.
+Automated public-admission review, strict marketplace indexing, publisher
+registration/key lifecycle, operator audit, quarantine, and root-signed
+revocation responses are covered by the Phase 4 implementation. Public launch
+requires the acceptance gates in [status.md](status.md).
 
 ## Phase 1: Launch and Diagnostics
 
 ### Plugin lifecycle
 
-- [x] `P1-LAUNCH-1`: package reads, verification, unpacking, and launch-policy
+- `P1-LAUNCH-1`: package reads, verification, unpacking, and launch-policy
       construction run on a worker thread.
-- [x] `P1-LAUNCH-2`: plugin launch requests are coalesced by plugin ID while a
+- `P1-LAUNCH-2`: plugin launch requests are coalesced by plugin ID while a
       launch is pending.
-- [x] `P1-LAUNCH-3`: a package receipt is accepted only after the first frame
+- `P1-LAUNCH-3`: a package receipt is accepted only after the first frame
       and a 250 ms fatal-error grace period.
-- [x] `P1-LAUNCH-4`: launch failures produce a dismissible launcher notice and
+- `P1-LAUNCH-4`: launch failures produce a dismissible launcher notice and
       a structured log event.
-- [x] `P1-LAUNCH-5`: opening an already-running plugin focuses its window and
+- `P1-LAUNCH-5`: opening an already-running plugin focuses its window and
       forwards the newest command without creating another VM.
 
 ### Search and routing
 
-- [x] `P1-SEARCH-1`: launcher input is debounced by 40 ms while generation
+- `P1-SEARCH-1`: launcher input is debounced by 40 ms while generation
       checks discard stale results.
-- [x] `P1-SEARCH-2`: regex triggers are compiled when the route index changes.
-- [x] `P1-SEARCH-3`: each result source is capped at 32 candidates before UI
+- `P1-SEARCH-2`: regex triggers are compiled when the route index changes.
+- `P1-SEARCH-3`: each result source is capped at 32 candidates before UI
       truncation.
 
 ### Diagnostics
 
-- [x] `P1-LOG-1`: daily rolling logs are written under the Steward data
+- `P1-LOG-1`: daily rolling logs are written under the Steward data
       directory and retain seven days.
-- [x] `P1-LOG-2`: application errors use `tracing` instead of `eprintln!`.
-- [x] `P1-LOG-3`: panic location and payload are recorded before the release
+- `P1-LOG-2`: application errors use `tracing` instead of `eprintln!`.
+- `P1-LOG-3`: panic location and payload are recorded before the release
       process aborts.
 
 ### Evidence
@@ -111,29 +87,29 @@ Evidence:
 
 ### Shared crates
 
-- [x] `P2-SEARCH-1`: create `steward-search` for shared haystack generation and
+- `P2-SEARCH-1`: create `steward-search` for shared haystack generation and
       matcher support.
-- [x] `P2-SEARCH-2`: `plugin-host` no longer depends on `steward-core-engine`.
-- [x] `P2-CONTRACT-1`: create `steward-plugin-contract` for launch, notice,
+- `P2-SEARCH-2`: `plugin-host` no longer depends on `steward-core-engine`.
+- `P2-CONTRACT-1`: create `steward-plugin-contract` for launch, notice,
       error, session, and protocol-version types.
 
 ### Plugin host
 
-- [x] `P2-HOST-1`: split catalog, route, trust, policy, and launcher concerns
+- `P2-HOST-1`: split catalog, route, trust, policy, and launcher concerns
       while preserving the `PluginHost` facade.
-- [x] `P2-HOST-2`: route updates and launch preparation have focused tests.
+- `P2-HOST-2`: route updates and launch preparation have focused tests.
 
 ### Application services and search
 
-- [x] `P2-APP-1`: expose narrow launcher query, window-command, settings, and
+- `P2-APP-1`: expose narrow launcher query, window-command, settings, and
       notice ports from the application-service facade.
-- [x] `P2-APP-2`: split built-in, application, and plugin search sources behind
+- `P2-APP-2`: split built-in, application, and plugin search sources behind
       a common contribution boundary.
-- [x] `P2-APP-3`: move plugin window/session state behind a dedicated manager.
+- `P2-APP-3`: move plugin window/session state behind a dedicated manager.
 
 ### Storage
 
-- [x] `P2-STORAGE-1`: split settings, app usage/cache, clipboard, and schema
+- `P2-STORAGE-1`: split settings, app usage/cache, clipboard, and schema
       responsibilities without changing the public `Storage` API or schema.
 
 ### Evidence
@@ -162,24 +138,24 @@ Evidence:
 
 ### Process boundary
 
-- [x] `P3-PROCESS-1`: the shell starts one `steward-app
+- `P3-PROCESS-1`: the shell starts one `steward-app
 --plugin-host-process` child per open plugin and keeps no NSH `AppView`.
-- [x] `P3-PROCESS-2`: parent/child messages are versioned, session-scoped
+- `P3-PROCESS-2`: parent/child messages are versioned, session-scoped
       NDJSON with separate control and lifecycle event directions.
-- [x] `P3-PROCESS-3`: the child independently reloads the cached route
+- `P3-PROCESS-3`: the child independently reloads the cached route
       metadata, verifies the signed package against the same trust roots, applies
       the release capability policy, and only then creates its NSH window.
-- [x] `P3-PROCESS-4`: the parent accepts the package receipt only after the
+- `P3-PROCESS-4`: the parent accepts the package receipt only after the
       child reports an actual render and the existing 250 ms fatal-error grace
       period.
-- [x] `P3-PROCESS-5`: repeated commands, focus changes, theme changes, and
+- `P3-PROCESS-5`: repeated commands, focus changes, theme changes, and
       close requests cross the process boundary without creating another VM.
-- [x] `P3-PROCESS-6`: child exit and protocol failures become structured
+- `P3-PROCESS-6`: child exit and protocol failures become structured
       launcher notices; closing a child is reaped by the shell.
-- [x] `P3-PROCESS-7`: enforce process memory/CPU/handle limits with a Windows
+- `P3-PROCESS-7`: enforce process memory/CPU/handle limits with a Windows
       Job Object and define restart/backoff policy.
-- [ ] `P3-PROCESS-8`: blocked; Release measurements are complete, but the
-      signed-package crash/upgrade acceptance run requires a clean Windows VM.
+- `P3-PROCESS-8`: complete signed-package crash/upgrade acceptance on a clean
+      Windows VM.
 
 ### Isolation boundary
 
@@ -236,9 +212,9 @@ filesystem, network, registry, and token access.
 - A test-only 32 MiB memory cap terminated the plugin host, kept the shell
   alive, returned host count to zero, and emitted `resource_limit`.
 
-`P3-PROCESS-8` remains open only for clean Windows VM installation/upgrade and
-production-root acceptance; its development-machine Release measurements are
-recorded in `benchmarks.md`.
+The remaining acceptance requirement for `P3-PROCESS-8` is clean-Windows-VM
+installation/upgrade and production-root evidence; development-machine
+Release measurements are recorded in `benchmarks.md`.
 
 ## Verification
 

@@ -1,17 +1,9 @@
 # Steward Plugin API Next Milestones
 
-> Status: PDX-0 through PDX-4 implementation complete. PDX-4 public launch is
-> blocked on clean-Windows-VM and production-publisher acceptance. PDX-5 has
-> started with encrypted plugin-private credentials in host API `1.1.0`; its
-> remaining candidates stay deferred until a reviewed workload justifies each
-> one. PDX-1 and PDX-3 SDK artifacts will be attached by the next tagged
-> release. Current baseline is the stable command-oriented `1.1.0` plugin host API in
-> [plugin-capability-roadmap.md](plugin-capability-roadmap.md), with the
-> `runProcess` request-ID mismatch repaired on 2026-11-22.
->
-> Goal: turn the current internal/official-plugin workflow into a reliable,
-> distributable, externally testable plugin development API without weakening
-> Steward's signed-package, capability, and process-isolation boundaries.
+> Delivery status lives only in [status.md](status.md). This document defines
+> the required work and acceptance gates for the command-oriented plugin API.
+> The current host API baseline is defined in
+> [plugin-compatibility.json](../contracts/plugin-compatibility.json).
 
 ## Scope
 
@@ -50,8 +42,6 @@ developed in parallel only after the PDX-0 contract tests are in CI.
 
 ## PDX-0: Contract Reliability
 
-Status: complete on 2026-11-22.
-
 Objective: eliminate SDK-to-host drift and make every advertised host call
 testable before exposing it to external developers.
 
@@ -66,20 +56,20 @@ testable before exposing it to external developers.
 
 ### Required Work
 
-- [x] PDX-0.1: `contracts/plugin-api-v1.json` defines host call names,
+- PDX-0.1: `contracts/plugin-api-v1.json` defines host call names,
       request/response schemas and fixtures, events, errors, features, and
       capability scopes;
-- [x] PDX-0.2: generated TypeScript and Rust constants are checked in CI, while
+- PDX-0.2: generated TypeScript and Rust constants are checked in CI, while
       shared Rust DTOs validate the committed payload fixtures;
-- [x] PDX-0.3: `@steward/api-contract-harness` observes every SDK wire payload
+- PDX-0.3: `@steward/api-contract-harness` observes every SDK wire payload
       through NSH's real host bridge, and `steward-app` feeds the same fixtures
       through its registered host-call parsers;
-- [x] PDX-0.4: all launcher host rejections use the versioned structured error
+- PDX-0.4: all launcher host rejections use the versioned structured error
       envelope; the SDK parses JSON directly without regular-expression inference;
-- [x] PDX-0.5: `pnpm test:plugins` discovers and tests every official plugin,
+- PDX-0.5: `pnpm test:plugins` discovers and tests every official plugin,
       including Network Check, while the contract harness exercises each bridge
       family and every public call;
-- [x] PDX-0.6: `docs/plugin-api-contract.md` defines the numeric process-ID
+- PDX-0.6: `docs/plugin-api-contract.md` defines the numeric process-ID
       mapping and concurrent collision behavior.
 
 ### Acceptance Gate
@@ -93,27 +83,23 @@ testable before exposing it to external developers.
 
 ## PDX-1: SDK Distribution And External Onboarding
 
-Status: implementation complete and CI-gated on 2026-11-22. The first public
-SDK tarball is attached by the release workflow with the next tagged Steward
-release.
-
 Objective: make a new plugin project possible without cloning the Steward
 monorepo.
 
 ### Required Work
 
-- [x] PDX-1.1: build `@steward/extension-api` into distributable JavaScript and
+- PDX-1.1: build `@steward/extension-api` into distributable JavaScript and
       declaration files with explicit package exports;
-- [x] PDX-1.2: publish versioned SDK artifacts and document the registry/location
+- PDX-1.2: publish versioned SDK artifacts and document the registry/location
       developers should use;
-- [x] PDX-1.3: publish a create-plugin command or template with `App.tsx`,
+- PDX-1.3: publish a create-plugin command or template with `App.tsx`,
       `plugin.json`, `nsh.json`, `package.json`, `tsconfig.json`, a headless test,
       and a capability example;
-- [x] PDX-1.4: make scaffolded projects depend on a released SDK version rather
+- PDX-1.4: make scaffolded projects depend on a released SDK version rather
       than `workspace:*` or raw source paths;
-- [x] PDX-1.5: add an external fixture project outside the pnpm workspace and run
+- PDX-1.5: add an external fixture project outside the pnpm workspace and run
       install, typecheck, test, build, sign, package, and install in CI;
-- [x] PDX-1.6: document the Host API version, SDK version, NSH version, and
+- PDX-1.6: document the Host API version, SDK version, NSH version, and
       compatibility window in one developer-facing matrix.
 
 Evidence:
@@ -139,26 +125,24 @@ Evidence:
 
 ## PDX-2: Developer Loop
 
-Status: implementation complete and CI-gated on 2026-11-22. Depends on PDX-0.
-
 Objective: reduce the edit-build-sign-install-restart loop to a predictable
 developer workflow.
 
 ### Required Work
 
-- [x] PDX-2.1: add a developer mode that uses an isolated data directory, plugin
+- PDX-2.1: add a developer mode that uses an isolated data directory, plugin
       directory, and development trust root without affecting the installed app;
-- [x] PDX-2.2: support selecting a local plugin zip or package directory for
+- PDX-2.2: support selecting a local plugin zip or package directory for
       installation from Settings > Plugins, matching the CLI behavior;
-- [x] PDX-2.3: provide one command for rebuild, package, replace, and reopen;
-- [x] PDX-2.4: provide a static-bundle reload fallback when NSH GPUI hot reload is
+- PDX-2.3: provide one command for rebuild, package, replace, and reopen;
+- PDX-2.4: provide a static-bundle reload fallback when NSH GPUI hot reload is
       unavailable or fails;
-- [x] PDX-2.5: expose plugin-scoped logs, first-frame time, host-call failures,
+- PDX-2.5: expose plugin-scoped logs, first-frame time, host-call failures,
       denied capabilities, process exits, and recent crash details in a developer
       diagnostics surface;
-- [x] PDX-2.6: include capability-call tracing with secrets and request payloads
+- PDX-2.6: include capability-call tracing with secrets and request payloads
       omitted by default;
-- [x] PDX-2.7: add a canonical "plugin failed to launch" doctor command that checks
+- PDX-2.7: add a canonical "plugin failed to launch" doctor command that checks
       IDs, versions, trust roots, capabilities, manifest/package agreement, and
       package layout.
 
@@ -187,27 +171,24 @@ Evidence:
 
 ## PDX-3: Public API v1 Hardening
 
-Status: implementation complete and CI-gated on 2026-11-22. Depends on PDX-1
-and PDX-2.
-
 Objective: declare a stable plugin API line with explicit compatibility and
 support guarantees.
 
 ### Required Work
 
-- [x] PDX-3.1: freeze the command-oriented public API surface for a `1.0` host
+- PDX-3.1: freeze the command-oriented public API surface for a `1.0` host
       contract, including launch data, events, errors, preferences, feedback,
       navigation, storage, clipboard, filesystem, system-open, network, and process
       calls;
-- [x] PDX-3.2: add compatibility fixtures for every supported prior API line;
-- [x] PDX-3.3: define deprecation timelines, patch/minor guarantees, and migration
+- PDX-3.2: add compatibility fixtures for every supported prior API line;
+- PDX-3.3: define deprecation timelines, patch/minor guarantees, and migration
       guidance for manifest and SDK changes;
-- [x] PDX-3.4: generate the API reference from the contract and remove duplicated
+- PDX-3.4: generate the API reference from the contract and remove duplicated
       hand-maintained call tables;
-- [x] PDX-3.5: define platform quotas and failure behavior for every API family;
-- [x] PDX-3.6: test disabled, revoked, expired, malformed, timed-out, cancelled,
+- PDX-3.5: define platform quotas and failure behavior for every API family;
+- PDX-3.6: test disabled, revoked, expired, malformed, timed-out, cancelled,
       and resource-exhausted paths for each host family;
-- [x] PDX-3.7: record the same-user security boundary and unsupported capabilities
+- PDX-3.7: record the same-user security boundary and unsupported capabilities
       in the public developer documentation.
 
 Evidence:
@@ -241,26 +222,22 @@ Evidence:
 
 ## PDX-4: Third-Party Admission And Ecosystem Operations
 
-Status: implementation complete and CI-gated on 2026-11-22. Public marketplace
-launch remains blocked on the Phase 3 clean-Windows-VM gate and production
-evidence from independent publishers. Depends on PDX-3.
-
 Objective: accept external packages into a public distribution channel with
 auditable publisher and revocation operations.
 
 ### Required Work
 
-- [ ] PDX-4.1: validate plugins from at least three independent publishers and
+- PDX-4.1: validate plugins from at least three independent publishers and
       unrelated domains outside the Steward monorepo;
-- [ ] PDX-4.2: complete clean-Windows-VM acceptance for signed install, update,
+- PDX-4.2: complete clean-Windows-VM acceptance for signed install, update,
   crash containment, rollback, revocation, and uninstall;
-- [x] PDX-4.3: implement hosted publisher registration, release-key rotation,
+- PDX-4.3: implement hosted publisher registration, release-key rotation,
       recovery, and operator audit records;
-- [x] PDX-4.4: implement public marketplace quarantine and root-signed revocation
+- PDX-4.4: implement public marketplace quarantine and root-signed revocation
       operations with defined ownership and incident procedures;
-- [x] PDX-4.5: require public admission reports and capability deltas in release
+- PDX-4.5: require public admission reports and capability deltas in release
       review;
-- [x] PDX-4.6: publish support expectations, security reporting, and publisher
+- PDX-4.6: publish support expectations, security reporting, and publisher
       dispute procedures.
 
 Evidence:
@@ -285,45 +262,37 @@ Evidence:
 
 ### Acceptance Gate
 
-- [ ] all clean-VM lifecycle scenarios pass with production-signed artifacts;
-- [ ] production independent plugins exercise filesystem, network, process,
+- all clean-VM lifecycle scenarios pass with production-signed artifacts;
+- production independent plugins exercise filesystem, network, process,
       preferences, and navigation capabilities without host-side
       business-specific code;
-- [x] a publisher key can be rotated or revoked without breaking unrelated
+- a publisher key can be rotated or revoked without breaking unrelated
       publishers;
-- [x] a bad package can be quarantined and revoked from the public channel.
+- a bad package can be quarantined and revoked from the public channel.
 
 ## PDX-5: Deferred Capability Expansion
-
-Status: in progress. Secure secret storage and credential lifecycle are
-implemented behind host API `1.1.0`. The remaining candidates stay deferred
-until their workload, permission, isolation, quota, and compatibility cases
-are reviewed.
 
 Objective: expand beyond command-oriented UI plugins only when a reviewed
 workload demonstrates that the existing capability model is insufficient.
 
 ### PDX-5.1: Secure Secret Storage
 
-Status: implementation complete on 2026-11-22. Clean-VM DPAPI acceptance is
-still required before production publication.
-
-- [x] PDX-5.1.1: add `steward.secrets.set`, `.get`, `.delete`, and `.list` to
+- PDX-5.1.1: add `steward.secrets.set`, `.get`, `.delete`, and `.list` to
       host API `1.1.0`, with plugin-private automatic named permissions;
-- [x] PDX-5.1.2: encrypt values for the current Windows user with DPAPI and
+- PDX-5.1.2: encrypt values for the current Windows user with DPAPI and
       key-specific entropy, so copied ciphertext cannot move between plugin,
       profile, or secret slots;
-- [x] PDX-5.1.3: keep plaintext values out of SQLite, JSON indexes, audit rows,
+- PDX-5.1.3: keep plaintext values out of SQLite, JSON indexes, audit rows,
       logs, and API error text;
-- [x] PDX-5.1.4: enforce bounded 1-128 byte keys, 2560-byte values, 64 secrets
+- PDX-5.1.4: enforce bounded 1-128 byte keys, 2560-byte values, 64 secrets
       per plugin, staged replacement, deletion, name-only enumeration, and
       secret-namespace cleanup when the plugin is removed;
-- [x] PDX-5.1.5: isolate production and developer profiles in both the secret
+- PDX-5.1.5: isolate production and developer profiles in both the secret
       directory and DPAPI entropy;
-- [x] PDX-5.1.6: add Network Check and Secret Notes as unrelated consumers;
+- PDX-5.1.6: add Network Check and Secret Notes as unrelated consumers;
       cover persistence, replacement, deletion, quotas, isolation, tampered
       ciphertext, and non-echoing host-mocked NSH tests;
-- [x] PDX-5.1.7: add contract fixtures, SDK validation, generated reference,
+- PDX-5.1.7: add contract fixtures, SDK validation, generated reference,
       Rust request DTOs, authorization, package policy, and compatibility
       coverage for the new API line.
 

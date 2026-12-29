@@ -1,22 +1,9 @@
 # Steward NSH Migration Plan
 
-> Status: NSH-0 through NSH-3 complete; NSH-4 implementation complete, blocked
-> on clean-VM and production-artifact acceptance. M4 implementation is complete
-> and blocked on the clean-VM, mixed-DPI, and real-IME acceptance run. M5 plugin
-> ecosystem v1 is complete. Plugin capability milestones PC-0 through PC-4 are
-> complete. PC-5/PDX-4 implementation is complete; automated policy review,
-> publisher operations, quarantine, audit, and revocation responses are
-> implemented, while clean-VM and production-publisher acceptance remain
-> blocked.
->
-> This is the canonical migration plan, decision record, and release ledger.
-> Milestone changes must update this file with the changed files, verification
-> commands, results, deviations, and any remaining release gates.
->
-> Phases 1 and 2 of the follow-up plugin-platform work are complete. Phase 3
-> process isolation implementation is complete and blocked on clean-VM
-> acceptance, tracked in
-> [plugin-platform-refactor.md](plugin-platform-refactor.md).
+> Delivery status lives only in [status.md](status.md). This document is the
+> canonical migration decision record and release evidence ledger. Migration
+> changes must update this file with changed files, verification commands,
+> results, deviations, and remaining gates.
 
 ## Why NSH
 
@@ -193,13 +180,13 @@ keep a second hand-maintained list.
 
 ## Milestones
 
-| Milestone | Status   | Scope                                                                                                           |
-| --------- | -------- | --------------------------------------------------------------------------------------------------------------- |
-| NSH-0     | complete | Decisions, contracts, and migration ledger                                                                      |
-| NSH-1     | complete | GPUI Fast/NSH dependency and embedding proof                                                                    |
-| NSH-2     | complete | NSH Rust launcher and search; GPUI Kit settings                                                                 |
-| NSH-3     | complete | Registry, host, SDK, and official plugin cutover                                                                |
-| NSH-4     | blocked  | Implementation and local Release measurements complete; clean-VM and production-artifact acceptance unavailable |
+| Milestone | Scope                                         |
+| --------- | --------------------------------------------- |
+| NSH-0     | Decisions, contracts, and migration ledger     |
+| NSH-1     | GPUI Fast/NSH dependency and embedding proof   |
+| NSH-2     | NSH Rust launcher and search; GPUI Kit settings |
+| NSH-3     | Registry, host, SDK, and official plugin cutover |
+| NSH-4     | Release hardening and clean-VM acceptance      |
 
 ### NSH-0: Migration record
 

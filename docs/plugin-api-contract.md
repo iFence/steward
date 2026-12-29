@@ -1,7 +1,7 @@
 # Steward Plugin API Contract
 
-> Status: PDX-3 complete; PDX-5.1 adds secrets. Host API `1.1.0`, stable line `1.x`, contract
-> version `1`.
+> Delivery status lives only in [status.md](status.md). The document defines
+> Host API `1.1.0`, stable line `1.x`, and contract version `1`.
 
 `contracts/plugin-api-v1.json` is the single machine-readable source of truth
 for the public plugin bridge. It defines:

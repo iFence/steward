@@ -1,8 +1,8 @@
 # Steward Plugin Host API Compatibility
 
-> Status: PDX-3 complete. The stable host API line is `1.x`; the current host
-> API version is `1.1.0`, with encrypted plugin-private secrets added in the
-> PDX-5 line.
+> Delivery status lives only in [status.md](status.md). The stable host API line
+> is `1.x`; the current host API version is `1.1.0`, with encrypted
+> plugin-private secrets added in the `1.1` line.
 
 Steward uses semantic versions for the public plugin host contract. The current
 version is exported as `HOST_API_VERSION` from `steward-plugin-contract` and

@@ -1,7 +1,7 @@
 # Steward Plugin Developer Mode
 
-> Status: PDX-2 implementation complete and CI-gated. Developer mode is a
-> local development workflow; it does not change production trust or capability
+> Delivery status lives only in [status.md](status.md). Developer mode is a local
+> development workflow; it does not change production trust or capability
 > policy.
 
 ## Isolated Profile

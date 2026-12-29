@@ -1,16 +1,11 @@
 # Plugin Public Admission
 
-> Status: PC-5/PDX-4 and the local P0-3 submission control plane are
-> implemented. Automated capability-policy review, submission quarantine,
-> manual approval/publication/withdrawal, strict marketplace synchronization,
-> publisher operations, operator audit, quarantine, and root-signed revocation
-> responses are available. The public launch remains blocked on clean-Windows-VM
-> and production independent publisher evidence.
+> Delivery status lives only in [status.md](status.md). This document defines
+> the admission policy and evidence required before public launch.
 
-Steward's public marketplace operations are implemented but remain disabled
-until the clean-VM and production-admission gates pass. This document defines
-the policy and evidence required before public launch. Local marketplace
-workflows remain available for development and manual review.
+Public marketplace operations remain disabled until the clean-VM and
+production-admission gates pass. Local marketplace workflows remain available
+for development and manual review.
 
 ## Admission Pipeline
 
@@ -136,8 +131,7 @@ steward-plugin marketplace revoke-quarantine <quarantine-id> .\revocations-2.jso
 
 ## Release Gate
 
-The implementation gate is complete. Public launch remains blocked until all of
-the following acceptance evidence exists:
+Public launch requires all of the following acceptance evidence:
 
 - signed-package install, update, crash, rollback, revocation, and uninstall
   acceptance pass on a clean Windows VM;

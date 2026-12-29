@@ -1,10 +1,9 @@
 # Plugin Ecosystem v1
 
-> Status: M5 complete. Local package lifecycle, inspection, marketplace
-> indexing, publisher identity, revocation, and automated policy checks are
-> implemented. PC-5/PDX-4 public-admission and ecosystem operations are
-> implemented, and P0-1 adds a cached static remote marketplace client.
-> Public launch remains gated on clean-VM acceptance; see
+> Delivery status lives only in [status.md](status.md). This document covers the
+> local package lifecycle, inspection, marketplace indexing, publisher
+> identity, revocation, automated policy checks, and cached static remote
+> marketplace client. Public launch conditions are defined in
 > [plugin-public-admission.md](plugin-public-admission.md).
 
 ## Package Manager

@@ -201,22 +201,13 @@ git push origin calendar-v0.3.2
 - [插件开发与本地测试](docs/plugin-development-zh-CN.md)
 - [插件 manifest v3](docs/plugin-manifest-spec.md)
 - [性能基准](docs/benchmarks.md)
+- [交付状态](docs/status.md)
 - [Roadmap](docs/roadmap.md)
 - [更新日志](Changelog-zh-CN.md)
 
 ## 里程碑
 
-- [x] M0：GPUI 启动器骨架、托盘与全局热键
-- [x] M1：应用启动器 MVP
-- [x] NSH-0：迁移决策与公共契约
-- [x] NSH-1：GPUI Fast 与 NSH 嵌入
-- [x] NSH-2：NSH Rust 启动器与 GPUI Kit 设置页
-- [x] NSH-3：NSH 插件窗口与官方插件迁移
-- [ ] NSH-4：实现与本地 Release 测量完成；阻塞于干净 VM 和生产产物验收
-- [ ] 插件进程隔离（Phase 3）：实现完成；阻塞于干净 VM 验收
-- [ ] M4 Windows 支持收尾：实现完成；阻塞于干净 VM、混合 DPI 和交互式 IME
-      验收
-- [x] M5 插件生态 v1：脚手架、检查 UI、本地市场、签名/吊销、生命周期策略与自动检查
+当前里程碑状态与发布门禁统一记录在[交付状态](docs/status.md)。
 
 ## 致谢
 

@@ -1,17 +1,12 @@
 # Steward Plugin Capability Roadmap
 
-> Status: PC-0 through PC-4 are implemented. PC-5/PDX-4 implementation is
-> complete, while the clean-VM and production independent-publisher gates
-> remain blocked. This document defines a general third-party plugin capability
-> roadmap. `git-repos` is one reference workload used to validate the platform,
-> not the boundary of the API design.
-> PDX-5.1 adds DPAPI-encrypted plugin-private secret storage; the remaining
+> Delivery status lives only in [status.md](status.md). This document defines
+> the general third-party plugin capability model. `git-repos` is one reference
+> workload used to validate the platform, not the boundary of the API design.
 > PDX-5 candidates remain deferred pending reviewed workloads.
 >
-> This work belongs to Phase 4 platform admission and follows the completed M5
-> local plugin ecosystem. It must also be read together with
-> [plugin-platform-refactor.md](plugin-platform-refactor.md) and
-> [plugin-ecosystem.md](plugin-ecosystem.md).
+> Read this together with [plugin-platform-refactor.md](plugin-platform-refactor.md)
+> and [plugin-ecosystem.md](plugin-ecosystem.md).
 
 ## 1. Goals
 
@@ -250,10 +245,10 @@ but it is required for Raycast-like navigation.
 
 ### PC-0: Contract and Permission Foundation
 
-Status: complete. Contract, package inspection, persisted-grant launch
-enforcement, feature discovery, stable errors, update escalation reporting,
-capability audit hooks, Settings grant/revocation controls, and migration of
-all official plugins to named permissions are implemented.
+Contract, package inspection, persisted-grant launch enforcement, feature
+discovery, stable errors, update escalation reporting, capability audit hooks,
+Settings grant/revocation controls, and migration of all official plugins to
+named permissions are detailed below.
 
 Deliverables:
 
@@ -289,8 +284,6 @@ Implementation evidence (2026-11-21):
   and audit records.
 
 ### PC-1: Preferences and User Feedback
-
-Status: complete. Depends on PC-0.
 
 Deliverables:
 
@@ -328,8 +321,6 @@ Implementation evidence (2026-11-21):
   tests mock preferences, toast, confirmation denial, and progress events.
 
 ### PC-2: Scoped Filesystem and System Resources
-
-Status: complete. Depends on PC-1.
 
 Deliverables:
 
@@ -373,8 +364,6 @@ Implementation evidence (2026-11-21):
   paths, and reveals them without Git-specific shell code.
 
 ### PC-3: Network and Controlled Execution
-
-Status: complete. Depends on completed PC-2.
 
 Deliverables:
 
@@ -434,8 +423,6 @@ Implementation evidence (2026-11-21):
 
 ### PC-4: Embedded Presentation and Navigation
 
-Status: complete. May run in parallel with PC-1 through PC-3.
-
 Deliverables:
 
 - Add an optional presentation mode to a new backward-compatible manifest schema.
@@ -493,11 +480,9 @@ Implementation evidence (2026-11-21):
 
 ### PC-5: Third-Party Admission
 
-Status: implementation complete. Automated capability review, publisher
-registration and key lifecycle, operator audit, quarantine, root-signed
-revocation responses, and release capability deltas are implemented. Public
-publication remains blocked on the Phase 3 clean-VM gate and production
-independent-publisher acceptance.
+Automated capability review, publisher registration and key lifecycle, operator
+audit, quarantine, root-signed revocation responses, and release capability
+deltas are detailed below.
 
 Deliverables:
 

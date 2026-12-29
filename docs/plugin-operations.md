@@ -1,17 +1,12 @@
 # Plugin Publisher And Marketplace Operations
 
-> Status: PDX-4 and the local P0-3 publisher-onboarding control plane are
-> implemented. Publisher applications, DNS TXT domain challenges, offline-root
-> certificate issuance and renewal, release-key recovery, certificate revocation,
-> plugin-ID ownership transfer, quarantine, root-signed revocation responses,
-> release admission reports, and operator audit records are available through
-> `steward-plugin`. Package submission, automated admission/quarantine, manual
-> approval or rejection, publication, withdrawal, and certificate-expiry alerts
-> are also available through the local control plane. A hosted self-service
-> portal, separate contact verification, dispute workflow, and hosted submission
-> frontend remain future work.
-> Public launch remains conditioned on independent publisher evidence and
-> clean-Windows-VM acceptance recorded in
+> Delivery status lives only in [status.md](status.md). This document covers
+> publisher applications, DNS TXT domain challenges, offline-root certificate
+> issuance and renewal, release-key recovery, certificate revocation, plugin-ID
+> ownership transfer, quarantine, root-signed revocation responses, release
+> admission reports, and operator audit records. A hosted self-service portal,
+> separate contact verification, hosted dispute workflow, and hosted submission
+> frontend remain future work. Public launch conditions are defined in
 > [plugin-public-admission.md](plugin-public-admission.md).
 
 ## Operating Roles
