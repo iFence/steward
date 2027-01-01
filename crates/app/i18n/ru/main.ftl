@@ -196,6 +196,7 @@ settings-about-description = Steward — быстрый, экономный по
 settings-about-updates = Обновления
 settings-about-open-changelog = Открыть журнал изменений
 settings-about-developer = Разработчик
+settings-about-official-website = Официальный сайт
 settings-about-personal-website = Личный сайт
 settings-about-lumia-description = Лёгкая программа для просмотра огромных изображений и профессиональных форматов.
 settings-about-power-paste-description = Открытый менеджер истории буфера обмена с мгновенным поиском и синхронизацией WebDAV.

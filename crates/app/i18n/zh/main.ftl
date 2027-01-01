@@ -196,6 +196,7 @@ settings-about-description = Steward —— 快速、低内存占用的启动器
 settings-about-updates = 更新
 settings-about-open-changelog = 打开更新日志
 settings-about-developer = 开发者
+settings-about-official-website = 官方网站
 settings-about-personal-website = 个人网站
 settings-about-lumia-description = 轻量级图片查看器，支持超大图片与专业格式。
 settings-about-power-paste-description = 开源剪贴板历史管理器，支持即时搜索与 WebDAV 同步。

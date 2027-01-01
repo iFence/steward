@@ -196,6 +196,7 @@ settings-about-description = Steward — a fast, low-memory launcher and plugin 
 settings-about-updates = Updates
 settings-about-open-changelog = Open Changelog
 settings-about-developer = Developer
+settings-about-official-website = Official website
 settings-about-personal-website = Personal website
 settings-about-lumia-description = A lightweight image viewer for huge files and professional formats.
 settings-about-power-paste-description = An open-source clipboard history manager with instant search and WebDAV sync.

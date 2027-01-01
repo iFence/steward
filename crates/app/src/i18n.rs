@@ -347,6 +347,7 @@ mod tests {
                 "settings-plugin-developer-traces",
                 "settings-plugin-developer-logs",
                 "settings-about-developer",
+                "settings-about-official-website",
                 "settings-about-personal-website",
                 "settings-about-lumia-description",
                 "settings-about-power-paste-description",

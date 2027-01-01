@@ -196,6 +196,7 @@ settings-about-description = Steward – ein schneller, speicherschonender Launc
 settings-about-updates = Updates
 settings-about-open-changelog = Änderungsprotokoll öffnen
 settings-about-developer = Entwickler
+settings-about-official-website = Offizielle Website
 settings-about-personal-website = Persönliche Website
 settings-about-lumia-description = Ein leichter Bildbetrachter für riesige Dateien und professionelle Formate.
 settings-about-power-paste-description = Ein quelloffener Verlauf-Manager für die Zwischenablage mit Sofortsuche und WebDAV-Synchronisierung.

@@ -600,13 +600,23 @@ pub(super) fn render_about_updates(
         .overflow_hidden()
         .child(developer_link_row(
             DeveloperLinkRow::new(
+                "settings-official-website",
+                i18n.translate("settings-about-official-website"),
+                "steward.hiaspirin.cc",
+                DeveloperLinkIcon::Library(IconName::Globe),
+                "https://steward.hiaspirin.cc",
+            )
+            .first(),
+            cx,
+        ))
+        .child(developer_link_row(
+            DeveloperLinkRow::new(
                 "settings-developer-website",
                 i18n.translate("settings-about-personal-website"),
                 "www.hiaspirin.cc",
                 DeveloperLinkIcon::Library(IconName::Globe),
                 "https://www.hiaspirin.cc",
-            )
-            .first(),
+            ),
             cx,
         ))
         .child(developer_link_row(

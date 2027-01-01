@@ -196,6 +196,7 @@ settings-about-description = Steward – 빠르고 메모리 사용량이 낮은
 settings-about-updates = 업데이트
 settings-about-open-changelog = 변경 기록 열기
 settings-about-developer = 개발자
+settings-about-official-website = 공식 웹사이트
 settings-about-personal-website = 개인 웹사이트
 settings-about-lumia-description = 대용량 이미지와 전문 형식을 지원하는 가벼운 이미지 뷰어.
 settings-about-power-paste-description = 즉시 검색과 WebDAV 동기화를 지원하는 오픈 소스 클립보드 기록 관리자.

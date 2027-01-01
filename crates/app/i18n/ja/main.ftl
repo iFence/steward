@@ -196,6 +196,7 @@ settings-about-description = Steward – 高速で省メモリなランチャー
 settings-about-updates = アップデート
 settings-about-open-changelog = 更新履歴を開く
 settings-about-developer = 開発者
+settings-about-official-website = 公式サイト
 settings-about-personal-website = 個人サイト
 settings-about-lumia-description = 大容量画像とプロ向け形式に対応した軽量画像ビューアー。
 settings-about-power-paste-description = 即時検索と WebDAV 同期に対応したオープンソースのクリップボード履歴管理ツール。

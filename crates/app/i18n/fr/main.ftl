@@ -196,6 +196,7 @@ settings-about-description = Steward – un lanceur rapide et économe en mémoi
 settings-about-updates = Mises à jour
 settings-about-open-changelog = Ouvrir le journal des modifications
 settings-about-developer = Développeur
+settings-about-official-website = Site officiel
 settings-about-personal-website = Site personnel
 settings-about-lumia-description = Une visionneuse légère pour les images volumineuses et les formats professionnels.
 settings-about-power-paste-description = Un gestionnaire open source d’historique du presse-papiers avec recherche instantanée et synchronisation WebDAV.
