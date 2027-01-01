@@ -346,6 +346,11 @@ mod tests {
                 "settings-plugin-developer-crashes",
                 "settings-plugin-developer-traces",
                 "settings-plugin-developer-logs",
+                "settings-about-developer",
+                "settings-about-personal-website",
+                "settings-about-lumia-description",
+                "settings-about-power-paste-description",
+                "settings-about-github",
             ] {
                 assert_ne!(
                     localization.translate(message_id),

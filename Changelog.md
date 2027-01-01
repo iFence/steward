@@ -8,6 +8,14 @@ Conventions:
 - The content below the heading is what appears in the GitHub Release body and the in-app update dialog
 - End each version section with `---` or by starting the next version heading
 
+## Unreleased
+
+- **Developer links**: Settings > About now includes clickable links to the
+  developer's personal website, Lumia, Power Paste, and GitHub profile, with
+  official app icons and short product descriptions.
+
+---
+
 ## v0.4.3
 
 - **Launcher update notices**: When automatic update checks are enabled,

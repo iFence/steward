@@ -212,6 +212,167 @@ pub(super) fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
     }
 }
 
+#[derive(Clone)]
+enum DeveloperLinkIcon {
+    Library(IconName),
+    Image(Arc<Image>),
+}
+
+static LUMIA_APP_ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    Arc::new(Image::from_bytes(
+        ImageFormat::Png,
+        include_bytes!("../../../../assets/apps/lumia.png").to_vec(),
+    ))
+});
+
+static POWER_PASTE_APP_ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    Arc::new(Image::from_bytes(
+        ImageFormat::Png,
+        include_bytes!("../../../../assets/apps/power-paste.png").to_vec(),
+    ))
+});
+
+fn developer_link_icon(icon: DeveloperLinkIcon, cx: &App) -> AnyElement {
+    match icon {
+        DeveloperLinkIcon::Library(icon) => div()
+            .size(px(32.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(cx.theme().muted)
+            .text_color(cx.theme().muted_foreground)
+            .child(Icon::new(icon).size(px(16.0)))
+            .into_any_element(),
+        DeveloperLinkIcon::Image(image) => img(ImageSource::Image(image))
+            .size(px(32.0))
+            .flex_shrink_0()
+            .rounded(px(7.0))
+            .into_any_element(),
+    }
+}
+
+struct DeveloperLinkRow {
+    id: &'static str,
+    title: SharedString,
+    description: Option<SharedString>,
+    website: SharedString,
+    icon: DeveloperLinkIcon,
+    url: &'static str,
+    show_top_border: bool,
+}
+
+impl DeveloperLinkRow {
+    fn new(
+        id: &'static str,
+        title: impl Into<SharedString>,
+        website: impl Into<SharedString>,
+        icon: DeveloperLinkIcon,
+        url: &'static str,
+    ) -> Self {
+        Self {
+            id,
+            title: title.into(),
+            description: None,
+            website: website.into(),
+            icon,
+            url,
+            show_top_border: true,
+        }
+    }
+
+    fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    fn first(mut self) -> Self {
+        self.show_top_border = false;
+        self
+    }
+}
+
+fn developer_link_row(row: DeveloperLinkRow, cx: &App) -> Button {
+    let DeveloperLinkRow {
+        id,
+        title,
+        description,
+        website,
+        icon,
+        url,
+        show_top_border,
+    } = row;
+    let accessibility_label = match &description {
+        Some(description) => SharedString::from(format!("{title}: {description} {website}")),
+        None => SharedString::from(format!("{title}: {website}")),
+    };
+
+    let button = Button::new(id)
+        .accessibility_label(accessibility_label)
+        .ghost()
+        .w_full()
+        .min_h(px(58.0))
+        .rounded(px(0.0))
+        .p(px(0.0))
+        .justify_start()
+        .on_click(move |_, _, _| {
+            let _ = crate::launch::open_url(url);
+        });
+    let button = if show_top_border {
+        button.border_t_1().border_color(cx.theme().border)
+    } else {
+        button
+    };
+
+    button.child(
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .child(developer_link_icon(icon, cx))
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .gap(px(1.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(title),
+                    )
+                    .when_some(description, |this, description| {
+                        this.child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child(description),
+                        )
+                    }),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(website),
+                    )
+                    .child(
+                        Icon::new(IconName::ExternalLink)
+                            .size(px(14.0))
+                            .text_color(cx.theme().muted_foreground),
+                    ),
+            ),
+    )
+}
+
 pub(super) fn render_about_updates(
     services: Arc<AppServices>,
     i18n: Rc<Localization>,
@@ -430,6 +591,57 @@ pub(super) fn render_about_updates(
                 ),
         );
 
+    let developer_card = v_flex()
+        .w_full()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().muted.opacity(0.35))
+        .overflow_hidden()
+        .child(developer_link_row(
+            DeveloperLinkRow::new(
+                "settings-developer-website",
+                i18n.translate("settings-about-personal-website"),
+                "www.hiaspirin.cc",
+                DeveloperLinkIcon::Library(IconName::Globe),
+                "https://www.hiaspirin.cc",
+            )
+            .first(),
+            cx,
+        ))
+        .child(developer_link_row(
+            DeveloperLinkRow::new(
+                "settings-developer-lumia",
+                "Lumia",
+                "lumia.hiaspirin.cc",
+                DeveloperLinkIcon::Image(LUMIA_APP_ICON.clone()),
+                "https://lumia.hiaspirin.cc",
+            )
+            .description(i18n.translate("settings-about-lumia-description")),
+            cx,
+        ))
+        .child(developer_link_row(
+            DeveloperLinkRow::new(
+                "settings-developer-power-paste",
+                "Power Paste",
+                "power-paste.hiaspirin.cc",
+                DeveloperLinkIcon::Image(POWER_PASTE_APP_ICON.clone()),
+                "https://power-paste.hiaspirin.cc",
+            )
+            .description(i18n.translate("settings-about-power-paste-description")),
+            cx,
+        ))
+        .child(developer_link_row(
+            DeveloperLinkRow::new(
+                "settings-developer-github",
+                i18n.translate("settings-about-github"),
+                "github.com/iFence",
+                DeveloperLinkIcon::Library(IconName::Github),
+                "https://github.com/iFence",
+            ),
+            cx,
+        ));
+
     v_flex()
         .gap_5()
         .w_full()
@@ -473,6 +685,18 @@ pub(super) fn render_about_updates(
                         .child(i18n.translate("settings-about-updates")),
                 )
                 .child(updates_card),
+        )
+        .child(
+            v_flex()
+                .w_full()
+                .gap_3()
+                .child(
+                    div()
+                        .text_size(px(16.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(i18n.translate("settings-about-developer")),
+                )
+                .child(developer_card),
         )
 }
 
